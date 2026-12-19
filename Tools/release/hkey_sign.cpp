@@ -65,12 +65,25 @@ static bool loadSecret(const std::string& spec, std::string& seed) {
     return true;
 }
 
-static bool loadPublic(const std::string& spec, std::string& pk) {
+static bool loadPublicKeys(const std::string& spec, std::string& pksOut) {
     std::vector<unsigned char> bytes;
-    if (hexToBytes(spec, bytes) && bytes.size() == 32) { pk = spec; return true; }
-    if (!readFile(spec, pk)) { std::fprintf(stderr, "cannot read %s\n", spec.c_str()); return false; }
-    pk = trimmed(pk);
-    if (!hexToBytes(pk, bytes) || bytes.size() != 32) { std::fprintf(stderr, "the public key must be 64 hex characters\n"); return false; }
+    if (hexToBytes(spec, bytes) && bytes.size() == 32) { pksOut = spec; return true; }
+    std::string raw;
+    if (!readFile(spec, raw)) { std::fprintf(stderr, "cannot read %s\n", spec.c_str()); return false; }
+    std::istringstream in(raw);
+    std::string line, joined;
+    while (std::getline(in, line)) {
+        line = trimmed(line);
+        if (line.empty() || line[0] == '#') continue;
+        if (!hexToBytes(line, bytes) || bytes.size() != 32) {
+            std::fprintf(stderr, "each public key must be 64 hex characters\n");
+            return false;
+        }
+        if (!joined.empty()) joined += ';';
+        joined += line;
+    }
+    if (joined.empty()) { std::fprintf(stderr, "no public key found in %s\n", spec.c_str()); return false; }
+    pksOut = joined;
     return true;
 }
 
@@ -117,14 +130,14 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (cmd == "verify" && (argc == 4 || argc == 5)) {
-        std::string pk, text, sig, err;
-        if (!loadPublic(argv[2], pk)) return 1;
+        std::string pks, text, sig, err;
+        if (!loadPublicKeys(argv[2], pks)) return 1;
         if (!readFile(argv[3], text)) { std::fprintf(stderr, "cannot read %s\n", argv[3]); return 1; }
         std::string sigPath = argc == 5 ? std::string(argv[4]) : std::string(argv[3]) + ".sig";
         if (!readFile(sigPath, sig)) { std::fprintf(stderr, "cannot read %s\n", sigPath.c_str()); return 1; }
         Manifest m;
         if (!parse(text, m, err)) { std::fprintf(stderr, "%s: %s\n", argv[3], err.c_str()); return 1; }
-        if (!verify(text, sig, pk)) { std::fprintf(stderr, "BAD signature\n"); return 1; }
+        if (!verifyAny(text, sig, pks)) { std::fprintf(stderr, "BAD signature\n"); return 1; }
         std::printf("good signature: version %s, %u files\n", m.version.c_str(), (unsigned)m.files.size());
         return 0;
     }

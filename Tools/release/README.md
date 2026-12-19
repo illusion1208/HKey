@@ -31,6 +31,7 @@ hkey_sign keygen %USERPROFILE%\.hkey\update_signing_key.txt Windows\App\update_p
 - `update_signing_key.txt` là khoá bí mật (64 ký tự hex). Giữ riêng, sao lưu ở nơi an toàn,
   không commit, không gửi qua chat. Mất khoá thì các bản đã cài không còn nhận cập nhật tự động.
 - Commit `Windows/App/update_pubkey.txt`. Từ bản build đầu tiên có file này, HKey yêu cầu chữ ký.
+- `Windows/App/update_pubkey.txt` hỗ trợ nhiều khoá (mỗi dòng một khoá công khai 64 hex, bỏ qua dòng trống và dòng bắt đầu bằng `#`), để có thể nhúng sẵn khoá dự phòng cất offline nhằm xoay vòng khoá về sau.
 - Muốn CI tự ký: thêm secret `HKEY_UPDATE_SIGNING_KEY` (nội dung file khoá bí mật) vào
   environment `release` của repo.
 

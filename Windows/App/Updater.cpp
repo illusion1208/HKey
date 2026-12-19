@@ -467,7 +467,7 @@ static bool verifySignedManifest(Release& r, std::wstring& errOut) {
     }
     std::string text(textData.begin(), textData.end());
     std::string sig(sigData.begin(), sigData.end());
-    if (!manifest::verify(text, sig, UPDATE_PUBKEY)) {
+    if (!manifest::verifyAny(text, sig, UPDATE_PUBKEY)) {
         errOut = L"Chữ ký Ed25519 của bản cập nhật không hợp lệ: bản phát hành có thể đã bị thay. HKey không cài bản này.";
         return false;
     }

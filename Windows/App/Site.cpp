@@ -168,8 +168,8 @@ static bool isAddressBarHint(IUIAutomationElement* el) {
     if (hit) return true;
     BSTR name = nullptr;
     if (SUCCEEDED(el->get_CurrentName(&name)) && name) {
-        if (wcsstr(name, L"Address") || wcsstr(name, L"address") || wcsstr(name, L"Tìm kiếm") || wcsstr(name, L"tìm kiếm") ||
-            wcsstr(name, L"địa chỉ") || wcsstr(name, L"URL")) {
+        if (wcsstr(name, L"Address") || wcsstr(name, L"address") ||
+            wcsstr(name, L"địa chỉ") || wcsstr(name, L"Địa chỉ") || wcsstr(name, L"URL")) {
             hit = true;
         }
         SysFreeString(name);

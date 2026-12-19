@@ -38,6 +38,9 @@ std::string bytesToHex(const unsigned char* data, size_t len);             // lo
 /// True only when `sigHex` (128 hex characters, surrounding whitespace allowed) is a valid Ed25519
 /// signature of exactly `message` by `publicKeyHex` (64 hex characters).
 bool verify(const std::string& message, const std::string& sigHex, const std::string& publicKeyHex);
+/// True when `sigHex` is a valid Ed25519 signature of `message` by any 64-hex public key in
+/// `publicKeysList` (separated by ';', ',', or whitespace). Returns false if empty or any entry is invalid.
+bool verifyAny(const std::string& message, const std::string& sigHex, const std::string& publicKeysList);
 
 /// Signing side (hkey_sign and tests). `seedHex` is the 64-hex secret seed.
 bool publicKeyFromSeed(const std::string& seedHex, std::string& publicKeyHexOut);

@@ -169,6 +169,31 @@ bool verify(const std::string& message, const std::string& sigHex, const std::st
     return mlen == message.size();
 }
 
+bool verifyAny(const std::string& message, const std::string& sigHex, const std::string& publicKeysList) {
+    std::vector<std::string> keys;
+    size_t i = 0, n = publicKeysList.size();
+    while (i < n) {
+        while (i < n && (publicKeysList[i] == ';' || publicKeysList[i] == ',' ||
+                         publicKeysList[i] == ' ' || publicKeysList[i] == '\t' ||
+                         publicKeysList[i] == '\r' || publicKeysList[i] == '\n')) i++;
+        size_t start = i;
+        while (i < n && publicKeysList[i] != ';' && publicKeysList[i] != ',' &&
+               publicKeysList[i] != ' ' && publicKeysList[i] != '\t' &&
+               publicKeysList[i] != '\r' && publicKeysList[i] != '\n') i++;
+        if (i > start) {
+            std::string tok = publicKeysList.substr(start, i - start);
+            std::vector<unsigned char> pk;
+            if (!hexToBytes(tok, pk) || pk.size() != crypto_sign_PUBLICKEYBYTES) return false;
+            keys.push_back(std::move(tok));
+        }
+    }
+    if (keys.empty()) return false;
+    for (const std::string& k : keys) {
+        if (verify(message, sigHex, k)) return true;
+    }
+    return false;
+}
+
 bool publicKeyFromSeed(const std::string& seedHex, std::string& publicKeyHexOut) {
     unsigned char pk[32], sk[64];
     if (!keypairFromSeed(seedHex, pk, sk)) return false;

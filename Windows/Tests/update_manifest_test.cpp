@@ -59,6 +59,15 @@ int main() {
     CHECK(!verify(changed, sig, pkNew));
     CHECK(!verify(text, sig, pk1));
 
+    // Multi-key rotation (verifyAny)
+    CHECK(verifyAny(text, sig, pkNew));
+    CHECK(verifyAny(text, sig, pkNew + ";" + pk1));
+    CHECK(verifyAny(text, sig, pk1 + "\n" + pkNew + "\n"));
+    CHECK(!verifyAny(text, sig, pk1 + ";" + pk2));
+    CHECK(!verifyAny(text, sig, ""));
+    CHECK(!verifyAny(text, sig, "  ; \n "));
+    CHECK(!verifyAny(text, sig, pkNew + ";nothex"));
+
     // Parser
     Manifest m;
     std::string err;

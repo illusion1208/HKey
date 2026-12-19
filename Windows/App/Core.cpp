@@ -615,6 +615,7 @@ static void resyncModifierFlags() {
 }
 
 static void updateOtherInputLanguage();
+static void discardDeferred();
 static void onForegroundChangedInternal() {
     resyncModifierFlags();
     _lastFlag = 0;
@@ -622,6 +623,7 @@ static void onForegroundChangedInternal() {
     _autoCorrectUndoneRaw[0] = 0;
     updateOtherInputLanguage();
     if (!queryFrontMostApp()) return;
+    discardDeferred(); // Focus moved to another window: never inject held-back text into the new app
     _siteHost.clear();
     ResetAllTypingState();
     TLEndWord("app"); _tlApp = _frontApp;
@@ -859,6 +861,11 @@ static bool sendDeferredNow() {
         _atomicUipiBlocked.store(true, std::memory_order_relaxed);
     }
     return true;
+}
+// Drops held-back text and stops the timer (used when foreground focus moves to another window).
+static void discardDeferred() {
+    if (!_deferred.empty()) _deferred.clear();
+    stopDeferredTimer();
 }
 // Sends _batch[0, split) now and the rest `delayMs` later; with no delay (or nothing to split) sends it all now.
 static void flushBatchSplit(size_t split, int delayMs) {
@@ -1573,14 +1580,16 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
     _lastHookEventTick.store(GetTickCount(), std::memory_order_relaxed);
     KBDLLHOOKSTRUCT* k = (KBDLLHOOKSTRUCT*)lParam;
     if (k->dwExtraInfo == VIKEY_EVENT_TAG) return CallNextHookEx(_kbHook, nCode, wParam, lParam);
-    // Text still held back by the delay must reach the app before this key: send it now (it queues behind
-    // this key), and if the key is to pass through, swallow it and send it again after that text.
-    bool hadDeferred = sendDeferredNow();
+    // Text still held back by the delay must reach the app before a new key press or Ctrl/Alt/Win release;
+    // non-modifier / Shift key-ups (e.g. releasing the triggering key or rollover) must not cut the delay short.
+    bool isKeyUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
+    bool flushForKey = !isKeyUp || (modifierBitOf(k->vkCode) & (F_CONTROL | F_ALT | F_WIN)) != 0;
+    bool hadDeferred = flushForKey ? sendDeferredNow() : false;
     bool swallowed = handleKeyEvent(wParam, k);
     if (!hadDeferred) return swallowed ? 1 : CallNextHookEx(_kbHook, nCode, wParam, lParam);
     if (!swallowed) {
         if (_uipiBlocked) return CallNextHookEx(_kbHook, nCode, wParam, lParam);
-        batchReinjectedKey(k, !(wParam == WM_KEYUP || wParam == WM_SYSKEYUP));
+        batchReinjectedKey(k, !isKeyUp);
     }
     flushBatch();
     return 1;
