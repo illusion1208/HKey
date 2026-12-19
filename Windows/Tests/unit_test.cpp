@@ -10,6 +10,7 @@
 #include "Core.h"
 #include "AutoCap.h"
 #include "KeyMap.h"
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -176,13 +177,32 @@ int wmain() {
     CHECK(!isAppBlacklisted(L"photoshop.exe")); // not in custom list
     printf("[PASS] Custom blacklist set/get working properly\n");
 
+    // Remote desktop clients: in the defaults, and added once to a list saved before they were
+    {
+        int origVer = has(L"BlacklistDefaultsVersion") ? getInt(L"BlacklistDefaultsVersion", 0) : -1;
+        auto d = defaultBlacklist();
+        CHECK(std::find(d.begin(), d.end(), L"mstsc.exe") != d.end());
+        CHECK(std::find(d.begin(), d.end(), L"anydesk.exe") != d.end());
+        CHECK(std::find(d.begin(), d.end(), L"photoshop.exe") != d.end());
+        setBlacklist({L"mygame.exe", L"anydesk.exe"});
+        hkey::prefs::remove(L"BlacklistDefaultsVersion");
+        migrateBlacklistDefaults();
+        CHECK(isAppBlacklisted(L"mygame.exe"));                 // the user's entries stay
+        CHECK(isAppBlacklisted(L"C:\\Windows\\System32\\mstsc.exe"));
+        CHECK(isAppBlacklisted(L"TeamViewer.exe"));
+        CHECK(!isAppBlacklisted(L"photoshop.exe"));             // only the remote clients are added
+        auto migrated = getBlacklist();
+        CHECK(std::count(migrated.begin(), migrated.end(), L"anydesk.exe") == 1);
+        setBlacklist({L"mygame.exe"});                          // removed by the user afterwards
+        migrateBlacklistDefaults();
+        CHECK(!isAppBlacklisted(L"mstsc.exe"));                 // ... stays removed
+        if (origVer < 0) hkey::prefs::remove(L"BlacklistDefaultsVersion"); else setInt(L"BlacklistDefaultsVersion", origVer);
+    }
+
     // Reset default blacklist
-    std::vector<std::wstring> def = {
-        L"photoshop.exe", L"illustrator.exe", L"acad.exe", L"valorant.exe",
-        L"league of legends.exe", L"cs2.exe", L"dota2.exe", L"genshinimpact.exe", L"overwatch.exe"
-    };
-    setBlacklist(def);
+    setBlacklist(defaultBlacklist());
     CHECK(isAppBlacklisted(L"photoshop.exe"));
+    CHECK(isAppBlacklisted(L"mstsc.exe"));
     CHECK(!isAppBlacklisted(L"mygame.exe"));
     printf("[PASS] Reset to default blacklist succeeded\n");
 

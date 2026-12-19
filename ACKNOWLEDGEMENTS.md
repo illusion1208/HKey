@@ -9,7 +9,7 @@ bộ kiểm thử của HKey xuất phát từ Vikey.
 ## Mã nguồn
 - [Vikey](https://github.com/tonyminibot/Vikey), Tony Dinh (GPL-3.0): engine, ứng dụng Windows gốc
 - [OpenKey](https://github.com/tuyenvm/OpenKey), Tuyên Mai (GPL-3.0)
-- [TweetNaCl](https://tweetnacl.cr.yp.to), Daniel J. Bernstein và cộng sự (public domain): đi kèm trong `Windows/App/third_party/`, dự kiến dùng cho kiểm chữ ký Ed25519 của bản cập nhật từ bản 1.3.0
+- [TweetNaCl](https://tweetnacl.cr.yp.to), Daniel J. Bernstein và cộng sự (public domain): đi kèm trong `Windows/App/third_party/`, dùng để kiểm chữ ký Ed25519 của bản cập nhật (`update.txt`, xem `Tools/release/README.md`)
 - [Inno Setup](https://jrsoftware.org/isinfo.php), Jordan Russell, Martijn Laan (Inno Setup License): trình cài đặt Windows
 
 ## Dữ liệu từ (đếm vào ứng dụng)

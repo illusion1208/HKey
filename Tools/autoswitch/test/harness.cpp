@@ -108,6 +108,8 @@ static std::string utf8(const std::u16string& s) {
 int main(int argc, char** argv) {
     H = (vKeyHookState*)vKeyInit();
     if (getenv("VIKEY_AUTO_OFF")) { vAutoSwitchByTyping = 0; vRestoreIfWrongSpelling = 0; }   // a plain Telex input method, for comparison
+    if (getenv("VIKEY_TEENCODE")) vTeencode = atoi(getenv("VIKEY_TEENCODE"));   // D53 experiments (off by default in HKey)
+    const int teencodeDefault = vTeencode;
     if (argc >= 2 && strcmp(argv[1], "lines") == 0) {
         // stdin: "<lang>\t<keys>" per line -> prints "<final text>\t<switches>\t<final lang>"
         char buf[4096];
@@ -116,6 +118,8 @@ int main(int argc, char** argv) {
             buf[strcspn(buf, "\n")] = 0;
             screen.clear(); switches = 0; enCount = 0; enValid = true; prevN = 0; enAfterDouble = false; startNewSession(); vAutoSwitchForget();
             vLanguage = atoi(buf);
+            // "1t" / "0t": this case runs with teencode spelling on (D53)
+            vTeencode = memchr(buf, 't', tab - buf) ? 1 : teencodeDefault;
             for (char* p = tab + 1; *p; p++) press(*p == '|' ? '\n' : *p);
             printf("%s\t%d\t%d\n", utf8(screen).c_str(), switches, vLanguage);
         }

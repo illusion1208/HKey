@@ -9,6 +9,8 @@ từ 2026-11-01 đến nay. Giấy phép: GPL-3.0 (giữ nguyên như bản gố
 - Chế độ trễ phím cho Terminal/Electron; tự viết hoa (`AutoCap.h`)
 - Auto-correct (`TouchModel`) trên Windows, hoàn tác bằng Backspace
 - Bỏ dấu xoay vòng (`RotationalTone`) và danh sách ứng dụng loại trừ (Game Mode / Blacklist)
+- Bản cập nhật ký Ed25519 (H7), gõ tắt có dấu câu (H11), bỏ qua ô mật khẩu (H12)
+- Lấy từ Vikey sau bản gốc (D53, D73): teencode (mặc định tắt, H10), loại trừ app điều khiển từ xa (H12)
 
 ## Sửa
 - `Uint64` dùng `uint64_t` (trước đây `unsigned long` chỉ 32-bit trên Windows)

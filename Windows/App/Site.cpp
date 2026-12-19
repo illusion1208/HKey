@@ -1,5 +1,7 @@
 // Modified for HKey by nghoang1288, 2026-11-01 - 2026-12-07:
 //   - Add password field protection and HKey site detection improvements.
+// Modified for HKey, 2026-12-19:
+//   - Cốc Cốc (browser.exe) in the browser list, shared with Core (H12).
 #include "Site.h"
 #include "Core.h"
 #include "Prefs.h"
@@ -9,6 +11,8 @@
 #include <oleauto.h>
 #include <uiautomation.h>
 #include <algorithm>
+#include <cstring>
+#include <iterator>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -20,15 +24,23 @@
 
 namespace hkey { namespace site {
 
+// browser.exe: Cốc Cốc (also Yandex Browser), both Chromium
+static const char* const kBrowsers[] = {
+    "chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe", "opera_gx.exe", "firefox.exe",
+    "chromium.exe", "arc.exe", "browser.exe"
+};
+
 bool isBrowser(const std::wstring& exeIn) {
     std::wstring exe = exeIn;
     std::transform(exe.begin(), exe.end(), exe.begin(), ::towlower);
-    static const wchar_t* list[] = {
-        L"chrome.exe", L"msedge.exe", L"brave.exe", L"vivaldi.exe",
-        L"opera.exe", L"opera_gx.exe", L"firefox.exe", L"chromium.exe", L"arc.exe"
-    };
-    for (auto b : list) if (exe == b) return true;
+    for (const char* b : kBrowsers) {
+        if (exe.size() == strlen(b) && std::equal(exe.begin(), exe.end(), b, [](wchar_t w, char c) { return w == (wchar_t)c; })) return true;
+    }
     return false;
+}
+
+std::vector<std::string> browserExeNames() {
+    return std::vector<std::string>(std::begin(kBrowsers), std::end(kBrowsers));
 }
 
 static std::atomic<HWND> _notifyHwnd{nullptr};

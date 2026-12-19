@@ -1,6 +1,8 @@
 // HKey for Windows: tray icon (V / E), menu, and the UI message loop.
 // Modified for HKey by nghoang1288, 2026-11-01 - 2026-12-07:
 //   - Rebrand tray/menu/mutex for HKey, wire Macro toggle, skip forced first-run onboarding, and initialize HKey updater.
+// Modified for HKey, 2026-12-19:
+//   - Run the blacklist defaults migration at startup (H12).
 #include <windows.h>
 #include <shellapi.h>
 #include <string>
@@ -205,6 +207,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
 
     hkey::prefs::migrateFromOpenKey();
+    hkey::prefs::migrateBlacklistDefaults();
     if (hkey::updater::installPendingAtLaunch()) {
         if (single) CloseHandle(single);
         return 0;

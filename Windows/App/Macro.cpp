@@ -18,9 +18,14 @@ static std::wstring _activeFilePath;
 static FILETIME _lastModTime = {0, 0};
 static std::mutex _tableMutex;
 static std::shared_ptr<const MacroTable> _table = std::make_shared<const MacroTable>(); // lowercased shortcut -> replacement
-static std::wstring _buffer;
+static std::wstring _buffer;             // every character typed for the shortcut, as typed
 static bool _bufferCapsLock = false;
 static bool _bufferOverflow = false;
+// Words already ended by a soft delimiter that joined the shortcut ("v." of "v.v"): what the screen shows for them,
+// and how many of _buffer's characters they are. The word being typed is _buffer past _bufferDoneLen.
+static std::wstring _screenDone;
+static size_t _bufferDoneLen = 0;
+static size_t _lastWordScreenPos = 0, _lastWordBufferPos = 0;   // where the last joined word starts (onWordRestored)
 
 static std::wstring toLowerStr(const std::wstring& s) {
     std::wstring out = s;
@@ -142,6 +147,70 @@ static void createSampleFile(const std::wstring& path) {
     CloseHandle(h);
 }
 
+// One "shortcut:replacement" (or "shortcut||replacement") per line
+static MacroTable parseTable(const std::wstring& text) {
+    MacroTable table;
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find_first_of(L"\r\n", start);
+        if (end == std::wstring::npos) end = text.size();
+        std::wstring line = text.substr(start, end - start);
+        start = (end < text.size() && text[end] == L'\r' && end + 1 < text.size() && text[end + 1] == L'\n') ? end + 2 : end + 1;
+
+        // Trim leading whitespace
+        size_t first = line.find_first_not_of(L" \t");
+        if (first == std::wstring::npos) continue;
+        line = line.substr(first);
+
+        // Skip comments or headers
+        if (line.empty() || line[0] == L';' || line[0] == L'#' || line.rfind(L"//", 0) == 0 || line.rfind(L"<<", 0) == 0) {
+            continue;
+        }
+
+        // Search separator: '||' first (Unikey/EVKey format), then ':'
+        std::wstring shortcut, repl;
+        size_t sep = line.find(L"||");
+        if (sep != std::wstring::npos) {
+            shortcut = line.substr(0, sep);
+            repl = line.substr(sep + 2);
+        } else {
+            sep = line.find(L':');
+            if (sep != std::wstring::npos) {
+                shortcut = line.substr(0, sep);
+                repl = line.substr(sep + 1);
+            }
+        }
+
+        if (sep == std::wstring::npos) continue;
+
+        // Trim shortcut, and the replacement's spaces and tabs ("k: không" means "không"; an escaped \t stays)
+        size_t sEnd = shortcut.find_last_not_of(L" \t");
+        if (sEnd != std::wstring::npos) shortcut = shortcut.substr(0, sEnd + 1);
+        if (shortcut.empty()) continue;
+        size_t rFirst = repl.find_first_not_of(L" \t");
+        size_t rLast = repl.find_last_not_of(L" \t");
+        repl = rFirst == std::wstring::npos ? std::wstring() : repl.substr(rFirst, rLast - rFirst + 1);
+
+        // Unescape \n, \t, and \\ in replacement
+        std::wstring unescaped;
+        unescaped.reserve(repl.size());
+        for (size_t i = 0; i < repl.size(); i++) {
+            if (repl[i] == L'\\' && i + 1 < repl.size()) {
+                if (repl[i + 1] == L'n') { unescaped += L'\n'; i++; }
+                else if (repl[i + 1] == L'r') { i++; }
+                else if (repl[i + 1] == L't') { unescaped += L'\t'; i++; }
+                else if (repl[i + 1] == L'\\') { unescaped += L'\\'; i++; }
+                else { unescaped += repl[i]; }
+            } else {
+                unescaped += repl[i];
+            }
+        }
+
+        table[toLowerStr(shortcut)] = unescaped;
+    }
+    return table;
+}
+
 void reload() {
     std::wstring path = macroFilePath();
     if (!fileExists(path)) {
@@ -200,64 +269,7 @@ void reload() {
         }
     }
 
-    auto newTable = std::make_shared<MacroTable>();
-
-    // Parse lines
-    size_t start = 0;
-    while (start < text.size()) {
-        size_t end = text.find_first_of(L"\r\n", start);
-        if (end == std::wstring::npos) end = text.size();
-        std::wstring line = text.substr(start, end - start);
-        start = (end < text.size() && text[end] == L'\r' && end + 1 < text.size() && text[end + 1] == L'\n') ? end + 2 : end + 1;
-
-        // Trim leading whitespace
-        size_t first = line.find_first_not_of(L" \t");
-        if (first == std::wstring::npos) continue;
-        line = line.substr(first);
-
-        // Skip comments or headers
-        if (line.empty() || line[0] == L';' || line[0] == L'#' || line.rfind(L"//", 0) == 0 || line.rfind(L"<<", 0) == 0) {
-            continue;
-        }
-
-        // Search separator: '||' first (Unikey/EVKey format), then ':'
-        std::wstring shortcut, repl;
-        size_t sep = line.find(L"||");
-        if (sep != std::wstring::npos) {
-            shortcut = line.substr(0, sep);
-            repl = line.substr(sep + 2);
-        } else {
-            sep = line.find(L':');
-            if (sep != std::wstring::npos) {
-                shortcut = line.substr(0, sep);
-                repl = line.substr(sep + 1);
-            }
-        }
-
-        if (sep == std::wstring::npos) continue;
-
-        // Trim shortcut
-        size_t sEnd = shortcut.find_last_not_of(L" \t");
-        if (sEnd != std::wstring::npos) shortcut = shortcut.substr(0, sEnd + 1);
-        if (shortcut.empty()) continue;
-
-        // Unescape \n, \t, and \\ in replacement
-        std::wstring unescaped;
-        unescaped.reserve(repl.size());
-        for (size_t i = 0; i < repl.size(); i++) {
-            if (repl[i] == L'\\' && i + 1 < repl.size()) {
-                if (repl[i + 1] == L'n') { unescaped += L'\n'; i++; }
-                else if (repl[i + 1] == L'r') { i++; }
-                else if (repl[i + 1] == L't') { unescaped += L'\t'; i++; }
-                else if (repl[i + 1] == L'\\') { unescaped += L'\\'; i++; }
-                else { unescaped += repl[i]; }
-            } else {
-                unescaped += repl[i];
-            }
-        }
-
-        (*newTable)[toLowerStr(shortcut)] = unescaped;
-    }
+    auto newTable = std::make_shared<MacroTable>(parseTable(text));
 
     std::lock_guard<std::mutex> lk(_tableMutex);
     _table = std::move(newTable);
@@ -317,9 +329,11 @@ void onChar(wchar_t c, bool capsLock) {
 
 void onBackspace() {
     if (_bufferOverflow) return;
-    if (!_buffer.empty()) {
+    if (_buffer.size() > _bufferDoneLen) {
         _buffer.pop_back();
         if (_buffer.empty()) _bufferCapsLock = false;
+    } else if (!_buffer.empty()) {
+        reset();   // back into a word a soft delimiter ended: the screen can't be followed from here, start over
     }
 }
 
@@ -327,6 +341,50 @@ void reset() {
     _buffer.clear();
     _bufferCapsLock = false;
     _bufferOverflow = false;
+    _screenDone.clear();
+    _bufferDoneLen = 0;
+    _lastWordScreenPos = _lastWordBufferPos = 0;
+}
+
+bool isSoftDelimiterChar(wchar_t c) {
+    return c == L'.' || c == L',' || c == L'/' || c == L'\'' || c == L';' || c == L':' || c == L'!' || c == L'?';
+}
+
+static std::shared_ptr<const MacroTable> currentTable() {
+    std::lock_guard<std::mutex> lk(_tableMutex);
+    return _table;
+}
+
+static bool isShortcutPrefix(const MacroTable& t, const std::wstring& p) {
+    auto it = t.lower_bound(p);
+    return it != t.end() && it->first.compare(0, p.size(), p) == 0;
+}
+
+// What the screen shows for everything typed for the shortcut
+static std::wstring screenText(const std::wstring* screenWord) {
+    return _screenDone + (screenWord ? *screenWord : _buffer.substr(_bufferDoneLen));
+}
+
+bool continuesShortcut(wchar_t c, const std::wstring* screenWord) {
+    if (!_enabled.load(std::memory_order_relaxed) || _bufferOverflow || !isSoftDelimiterChar(c)) return false;
+    auto tbl = currentTable();
+    if (!tbl || tbl->empty()) return false;
+    if (isShortcutPrefix(*tbl, toLowerStr(screenText(screenWord) + c))) return true;
+    return screenWord && isShortcutPrefix(*tbl, toLowerStr(_buffer + c));   // a shortcut written as the keys
+}
+
+void commitWord(wchar_t c, const std::wstring* screenWord) {
+    if (!_enabled.load(std::memory_order_relaxed) || _bufferOverflow) return;
+    _lastWordScreenPos = _screenDone.size();
+    _lastWordBufferPos = _bufferDoneLen;
+    _screenDone = screenText(screenWord) + c;
+    onChar(c);
+    _bufferDoneLen = _buffer.size();
+}
+
+void onWordRestored() {
+    if (_bufferOverflow || _bufferDoneLen == 0 || _bufferDoneLen != _buffer.size()) return;
+    _screenDone = _screenDone.substr(0, _lastWordScreenPos) + _buffer.substr(_lastWordBufferPos, _bufferDoneLen - _lastWordBufferPos);
 }
 
 bool isDelimiter(WORD vk, unsigned short engineKey, bool shift) {
@@ -399,38 +457,61 @@ static std::wstring collapseDoubleKeys(const std::wstring& s) {
     return r;
 }
 
-bool match(std::wstring& outReplacement, int& outShortcutLen, bool allowTelexCollapse) {
+bool matchTyped(Match& out, const std::wstring* screenWord, int screenWordKeys, bool allowTelexCollapse) {
     if (!_enabled.load(std::memory_order_relaxed) || _buffer.empty() || _bufferOverflow) return false;
-
-    std::shared_ptr<const MacroTable> tbl;
-    {
-        std::lock_guard<std::mutex> lk(_tableMutex);
-        tbl = _table;
-    }
+    auto tbl = currentTable();
     if (!tbl || tbl->empty()) return false;
 
-    std::wstring key = toLowerStr(_buffer);
-    auto it = tbl->find(key);
-
-    if (it == tbl->end() && allowTelexCollapse) {
-        std::wstring collapsed = collapseDoubleKeys(key);
-        if (collapsed != key) {
-            it = tbl->find(collapsed);
+    const std::wstring screen = screenText(screenWord);
+    // The keys say what is on screen only while the engine holds exactly the keys typed for its word
+    // (a Backspace can make it drop a Telex modifier key, see H8): otherwise only the screen text counts.
+    const bool keysInSync = !screenWord || (size_t)screenWordKeys == _buffer.size() - _bufferDoneLen;
+    // Soft delimiters after the shortcut ("k." when only "k" is one): tried without them, then typed again
+    size_t trailing = 0;
+    if (_bufferDoneLen == _buffer.size()) {
+        while (trailing < _buffer.size() && trailing < screen.size() && isSoftDelimiterChar(_buffer[_buffer.size() - 1 - trailing])) trailing++;
+    }
+    for (size_t strip = 0; strip <= trailing; strip++) {
+        if (strip >= screen.size() || strip >= _buffer.size()) break;
+        std::wstring shown = screen.substr(0, screen.size() - strip);
+        std::wstring typed = _buffer.substr(0, _buffer.size() - strip);
+        const std::wstring* casing = &shown;
+        auto it = tbl->find(toLowerStr(shown));
+        if (it == tbl->end() && keysInSync) {
+            std::wstring key = toLowerStr(typed);
+            it = tbl->find(key);
+            if (it == tbl->end() && allowTelexCollapse) {
+                std::wstring collapsed = collapseDoubleKeys(key);
+                if (collapsed != key) it = tbl->find(collapsed);
+            }
+            casing = &typed;
+        }
+        if (it != tbl->end()) {
+            out.text = applyCasing(*casing, it->second, _bufferCapsLock) + screen.substr(screen.size() - strip);
+            out.removeCount = (int)screen.size();
+            return true;
         }
     }
-
-    if (it != tbl->end()) {
-        outShortcutLen = (int)_buffer.size();
-        outReplacement = applyCasing(_buffer, it->second, _bufferCapsLock);
-        return true;
-    }
-
     return false;
+}
+
+bool match(std::wstring& outReplacement, int& outShortcutLen, bool allowTelexCollapse) {
+    Match m;
+    if (!matchTyped(m, nullptr, 0, allowTelexCollapse)) return false;
+    outReplacement = m.text;
+    outShortcutLen = m.removeCount;
+    return true;
 }
 
 size_t count() {
     std::lock_guard<std::mutex> lk(_tableMutex);
     return _table ? _table->size() : 0;
+}
+
+void setTableFromTextForTesting(const std::wstring& text) {
+    auto t = std::make_shared<const MacroTable>(parseTable(text));
+    std::lock_guard<std::mutex> lk(_tableMutex);
+    _table = std::move(t);
 }
 
 void setTableForTesting(const std::map<std::wstring, std::wstring>& table) {

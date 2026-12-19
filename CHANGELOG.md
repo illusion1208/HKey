@@ -4,7 +4,19 @@
 Mỗi bản phát hành **phải** có mục ở đây; CI lấy nội dung mục này làm release notes.
 
 ## [Unreleased]
+### Thêm
+- Gõ tắt có dấu câu và ký hiệu: `v.v`, `ko?`, `tp.hcm`, `5/5`, `a-b`, `c++`.
+- Bỏ qua ô mật khẩu (mặc định bật): trong ô mật khẩu, Telex, gõ tắt và tự sửa lỗi không chạy.
+- Cốc Cốc được nhớ ngôn ngữ theo trang web như Chrome.
+- Danh sách loại trừ mặc định có thêm các app điều khiển máy từ xa (Remote Desktop, TeamViewer, AnyDesk, RustDesk, Parsec, VNC Viewer, Citrix, VMware Horizon, Moonlight); danh sách đã lưu được thêm một lần.
+- Tuỳ chọn chính tả teencode (theo Vikey D53), mặc định tắt.
+- Bản cập nhật có chữ ký Ed25519 (`update.txt`, `update.txt.sig`), công cụ ký `hkey_sign`; CI tự ký khi có secret `HKEY_UPDATE_SIGNING_KEY`.
+- `hkey_keytiming.exe` để đo khoảng cách giữa Backspace và chữ mới của chế độ trễ phím.
 ### Sửa
+- Chế độ trễ phím không còn chặn toàn bộ bàn phím và chuột 15–25 ms mỗi lần thay chữ; Backspace và chữ mới giờ thực sự cách nhau.
+- Gõ tắt khớp theo chữ đang hiện trên màn hình: `uow` là "ươ", phím dấu được tính (`kix` là "kĩ").
+- `k: không` trong `macro.txt` không còn chèn dấu cách thừa trước "không".
+- Bản portable cập nhật qua UAC không còn mở lại HKey với quyền admin.
 - Mất chữ cái đứng trước khi gõ `w` (hoặc `[`) ra `ư`/`ơ` rồi xoá: `tw`, Backspace, `rust` từng ra `rust` thay vì `trust` (lỗi của H8).
 - Không tự viết hoa trong terminal, trình soạn code và ô mật khẩu (`git` sau Enter không còn thành `Git`; mật khẩu sau trang nhập email không bị viết hoa chữ đầu).
 - Backspace sau khi tự sửa lỗi gõ bằng Enter không còn gõ lại từ cũ vào ô chat trống.
@@ -12,6 +24,7 @@ Mỗi bản phát hành **phải** có mục ở đây; CI lấy nội dung mụ
 - Bật/tắt gõ tắt từ khay hệ thống không còn chạm vào bộ đệm của luồng bàn phím (data race).
 - Cập nhật bản portable thất bại thì mở lại HKey cũ thay vì để máy không có bộ gõ.
 ### Thay đổi
+- Nhật ký gõ được đọc trên luồng nền, cửa sổ Settings không bị đơ khi file lớn.
 - Tự cài lại hook bàn phím/chuột khi Windows âm thầm gỡ hook (gõ tiếng Việt "tự nhiên mất").
 - Đọc ô địa chỉ trình duyệt từ bộ nhớ đệm thay vì quét toàn bộ cây UI Automation mỗi giây; không đổi site khi đang gõ trong ô địa chỉ.
 - Updater không theo chuyển hướng từ HTTPS xuống HTTP.

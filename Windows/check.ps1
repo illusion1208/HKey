@@ -43,6 +43,7 @@ if (-not $env:TMPDIR) { $env:TMPDIR = $env:TEMP }
 python "$as/rules/run_rules.py"; if ($LASTEXITCODE) { $rc = 1 }
 & "$buildDir/App/macro_test.exe"; if ($LASTEXITCODE) { $rc = 1 }
 & "$buildDir/App/unit_test.exe"; if ($LASTEXITCODE) { $rc = 1 }
+& "$buildDir/tools/update_manifest_test.exe"; if ($LASTEXITCODE) { $rc = 1 }
 $mode = if ($args.Count -gt 0) { $args[0] } else { 'check' }
 python "$as/rules/golden.py" $mode; if ($LASTEXITCODE) { $rc = 1 }
 $u = Join-Path $env:TMPDIR 'vikey_check_chat.units'

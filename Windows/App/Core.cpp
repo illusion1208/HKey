@@ -1,5 +1,8 @@
 // Modified for HKey by nghoang1288, 2026-11-01 - 2026-12-07:
 //   - Add Macro expansion, TouchModel auto-correct + Backspace undo, Terminal delay, AutoCap, Game Mode, Alt+Z Chrome focus fix, and session reset fixes.
+// Modified for HKey, 2026-12-19:
+//   - Terminal delay without Sleep in the hook (H9); gõ tắt on the screen word (H11); teencode,
+//     password-field bypass and the shared browser list (H10, H12).
 #include "Core.h"
 #include "AutoCap.h"
 #include "Site.h"
@@ -335,7 +338,8 @@ static std::string TLKeyName(Uint16 key, bool shift) {
     return ch ? utf8(std::wstring(1, (wchar_t)ch)) : "other";
 }
 static void TLNoteKey(Uint16 key, unsigned flags, bool autoCap = false) {
-    if (!vTypingLogEnabled) return;
+    // Never write what is typed into a password field to disk (an undetermined focus counts as one)
+    if (!vTypingLogEnabled || site::focusedIsPassword()) return;
     _tlSinceAuto = false;
     bool shift = (flags & F_SHIFT) != 0;
     if (flags & (F_CONTROL | F_ALT | F_WIN)) {
@@ -384,11 +388,14 @@ struct CoreSettings {
     int terminalDelayMs = 15;
     int autoCapitalize = 1;
     int autoCorrect = 1;
+    int teencode = 0;
+    int passwordFieldBypass = 1;
     bool useMacro = true;
     bool blacklistEnabled = true;
     std::vector<std::wstring> blacklist;
 };
 static CoreSettings _cfg;
+static bool _inPasswordField = false;   // hook thread: the last key went to a confirmed password field (bypassed)
 
 // ---- Front app / smart switch / UIPI / Anti-cheat fallback ---------------------------------
 std::wstring frontAppName() {
@@ -714,6 +721,8 @@ static CoreSettings readSettingsSnapshot() {
     s.terminalDelayMs = prefs::getTerminalDelayMs();
     s.autoCapitalize = prefs::getAutoCapitalize();
     s.autoCorrect = prefs::getInt(L"AutoCorrect", 1);
+    s.teencode = prefs::getInt(L"Teencode", 0);
+    s.passwordFieldBypass = prefs::getInt(L"PasswordFieldBypass", 1);
     s.useMacro = prefs::getInt(L"UseMacro", 1) != 0;
     s.blacklistEnabled = prefs::isBlacklistEnabled();
     s.blacklist = prefs::getBlacklist();
@@ -740,6 +749,7 @@ static void applySettingsOnHookThread(const CoreSettings& s) {
     vTerminalDelayMs = s.terminalDelayMs;
     vAutoCapitalize = s.autoCapitalize;
     vAutoCorrect = s.autoCorrect;
+    vTeencode = s.teencode ? 1 : 0;
     macro::setEnabled(s.useMacro, false);
     updateOtherInputLanguage();
     {
@@ -824,12 +834,65 @@ static void flushBatch() {
         _batch.clear();
     }
 }
-static void sleepWithTimerPrecision(int delayMs) {
-    if (delayMs <= 0) return;
+// ---- Delayed second half (terminal / Electron delay) ------------------------------------------
+// The keys a hook sends with SendInput queue behind the key being hooked, so a Sleep inside the hook only
+// stalled every key and click of the system while Backspace and the new text still reached the app back to
+// back. Instead the hook sends the Backspaces, returns at once, and the hook thread sends the rest from a
+// timer. A key or click that arrives before then is held back and sent again after that text, in order.
+static const UINT_PTR DEFERRED_TIMER_ID = 1;
+static std::vector<INPUT> _deferred;
+static bool _deferredTimerPeriod = false;
+static void stopDeferredTimer() {
+    HWND hw = _hookHwnd.load(std::memory_order_relaxed);
+    if (hw) KillTimer(hw, DEFERRED_TIMER_ID);
+    if (_deferredTimerPeriod) { timeEndPeriod(1); _deferredTimerPeriod = false; }
+}
+// Sends the held-back text now. Returns true when there was any.
+static bool sendDeferredNow() {
+    if (_deferred.empty()) return false;
+    std::vector<INPUT> pending;
+    pending.swap(_deferred);
+    stopDeferredTimer();
+    UINT sent = SendInput((UINT)pending.size(), pending.data(), sizeof(INPUT));
+    if (sent == 0 && GetLastError() == ERROR_ACCESS_DENIED) {
+        _uipiBlocked = true;
+        _atomicUipiBlocked.store(true, std::memory_order_relaxed);
+    }
+    return true;
+}
+// Sends _batch[0, split) now and the rest `delayMs` later; with no delay (or nothing to split) sends it all now.
+static void flushBatchSplit(size_t split, int delayMs) {
+    if (!_deferred.empty()) {  // never reorder: older held-back text goes first
+        _batch.insert(_batch.begin(), _deferred.begin(), _deferred.end());
+        split += _deferred.size();
+        _deferred.clear();
+        stopDeferredTimer();
+    }
+    HWND hw = _hookHwnd.load(std::memory_order_relaxed);
+    if (delayMs <= 0 || split == 0 || split >= _batch.size() || !hw) { flushBatch(); return; }
     if (delayMs > 25) delayMs = 25;
-    timeBeginPeriod(1);
-    Sleep(delayMs);
-    timeEndPeriod(1);
+    _deferred.assign(_batch.begin() + split, _batch.end());
+    _batch.resize(split);
+    flushBatch();
+    if (_uipiBlocked) { _deferred.clear(); return; }
+    if (!_deferredTimerPeriod) { timeBeginPeriod(1); _deferredTimerPeriod = true; }
+    if (!SetTimer(hw, DEFERRED_TIMER_ID, (UINT)delayMs, nullptr)) sendDeferredNow();
+}
+// A key the hook lets through while text is held back: send it again after that text instead.
+static void batchReinjectedKey(const KBDLLHOOKSTRUCT* k, bool down) {
+    INPUT in = {};
+    in.type = INPUT_KEYBOARD;
+    in.ki.dwExtraInfo = VIKEY_EVENT_TAG;
+    if (k->vkCode == VK_PACKET) {
+        in.ki.wScan = (WORD)k->scanCode;
+        in.ki.dwFlags = KEYEVENTF_UNICODE;
+    } else {
+        in.ki.wVk = (WORD)k->vkCode;
+        in.ki.wScan = (WORD)k->scanCode;
+        in.ki.dwFlags = (k->flags & LLKHF_EXTENDED) ? KEYEVENTF_EXTENDEDKEY : 0;
+    }
+    if (!down) in.ki.dwFlags |= KEYEVENTF_KEYUP;
+    _batch.push_back(in);
 }
 
 static void batchEngineChars() {
@@ -857,17 +920,10 @@ static void SendEngineOutput() {
     int bkCount = (pData->backspaceCount > 0 && pData->backspaceCount <= MAX_BUFF) ? pData->backspaceCount : 0;
     bool hasBrowserFix = (vFixRecommendBrowser && pData->extCode != 4 && _cachedIsBrowser);
     if (hasBrowserFix) { wchar_t e = 0x202F; batchText(&e, 1); bkCount++; }
-    if (delay > 0 && bkCount > 0) {
-        batchBackspaces(bkCount);
-        flushBatch();
-        sleepWithTimerPrecision(delay);
-        batchEngineChars();
-        flushBatch();
-    } else {
-        if (bkCount > 0) batchBackspaces(bkCount);
-        batchEngineChars();
-        flushBatch();
-    }
+    if (bkCount > 0) batchBackspaces(bkCount);
+    size_t split = bkCount > 0 ? _batch.size() : 0;
+    batchEngineChars();
+    flushBatchSplit(split, delay);
 }
 
 // ---- Hotkey ------------------------------------------------------------------------------
@@ -932,17 +988,10 @@ static bool UndoAutoFixWithBackspace() {
     int removeCount = _autoFixUndo.removeCount;
     int delay = getEffectiveDelayMs();
     if (vFixRecommendBrowser && _cachedIsBrowser) { wchar_t e = 0x202F; batchText(&e, 1); removeCount++; }
-    if (delay > 0 && removeCount > 0) {
-        batchBackspaces(removeCount);
-        flushBatch();
-        sleepWithTimerPrecision(delay);
-        batchText(_autoFixUndo.text, _autoFixUndo.textCount);
-        flushBatch();
-    } else {
-        batchBackspaces(removeCount);
-        batchText(_autoFixUndo.text, _autoFixUndo.textCount);
-        flushBatch();
-    }
+    batchBackspaces(removeCount);
+    size_t split = removeCount > 0 ? _batch.size() : 0;
+    batchText(_autoFixUndo.text, _autoFixUndo.textCount);
+    flushBatchSplit(split, delay);
     TLUndo();
     if (vLanguage != _autoFixUndo.language) { vLanguage = _autoFixUndo.language; VKLanguageChanged(true); }
     // Partial reset on purpose: keep _autoCorrectUndoneRaw and restore _enKeys/_undoneKeys for immediate Backspace undo.
@@ -1084,17 +1133,11 @@ static bool TryAutoCorrectAtBreak(bool shift, const Uint32* enSnapKeys = nullptr
     int removeCount = screenLen;
     int delay = getEffectiveDelayMs();
     if (vFixRecommendBrowser && _cachedIsBrowser) { wchar_t e = 0x202F; batchText(&e, 1); removeCount++; }
-    if (delay > 0 && removeCount > 0) {
-        batchBackspaces(removeCount);
-        flushBatch();
-        sleepWithTimerPrecision(delay);
-    } else if (removeCount > 0) {
-        batchBackspaces(removeCount);
-        flushBatch();
-    }
+    if (removeCount > 0) batchBackspaces(removeCount);
+    size_t split = removeCount > 0 ? _batch.size() : 0;
     batchText(fixed.c_str(), (int)fixed.size());
     batchDelimiterKey(_rawVkCode, shift, _rawExtended);
-    flushBatch();
+    flushBatchSplit(split, delay);
 
     // Enter may have sent the message (chat apps) or added an indent (editors): the Backspace after it must stay a
     // Backspace, or it would type the raw word into an empty box. RememberAutoFix never arms undo on Enter either.
@@ -1195,11 +1238,23 @@ static unsigned modifierBitOf(DWORD vk) {
     }
 }
 
-static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
-    if (nCode != HC_ACTION) return CallNextHookEx(_kbHook, nCode, wParam, lParam);
-    _lastHookEventTick.store(GetTickCount(), std::memory_order_relaxed);
-    KBDLLHOOKSTRUCT* k = (KBDLLHOOKSTRUCT*)lParam;
-    if (k->dwExtraInfo == VIKEY_EVENT_TAG) return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+// Returns true when the key is swallowed (HKey sent its own output or nothing), false to let it through.
+// The word the engine shows on screen now and how many keys it holds; false when it can't say (too long).
+static bool currentScreenWord(std::wstring& word, int& keys) {
+    Uint16 buf[MAX_BUFF];
+    int n = vKeyGetCurrentWordScreen(buf, MAX_BUFF, &keys);
+    if (n < 0) return false;
+    word.assign(buf, buf + n);
+    return true;
+}
+
+// Keys the engine always ends a word on that gõ tắt does not treat as a delimiter: - = \ ` and the shifted digits
+static bool isEngineOnlyBreak(Uint16 key, bool shift) {
+    return key == KEY_MINUS || key == KEY_EQUALS || key == KEY_BACK_SLASH || key == KEY_BACKQUOTE ||
+           (shift && IS_NUMBER_KEY(key));
+}
+
+static bool handleKeyEvent(WPARAM wParam, KBDLLHOOKSTRUCT* k) {
     bool down = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
     if (GetKeyState(VK_CAPITAL) & 1) _flag |= F_CAPS; else _flag &= ~F_CAPS;
     checkPauseExpired();
@@ -1235,19 +1290,19 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
         }
         if (needMaskThisUp && !_uipiBlocked) {
             if (sendMenuMaskAndModifierUp((WORD)k->vkCode, (WORD)k->scanCode, (k->flags & LLKHF_EXTENDED) != 0)) {
-                return 1;
+                return true;
             }
         }
-        return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        return false;
     }
 
     WORD vkByte = (WORD)(k->vkCode & 0xFF);
     if (!down) {
         if (_swallowedVks[vkByte]) {
             _swallowedVks[vkByte] = false;
-            return 1;
+            return true;
         }
-        return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        return false;
     }
 
     // Resync modifier bits if any control/alt/win appears stuck from Win+L / UAC
@@ -1255,7 +1310,7 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
 
     // Toggling CapsLock mid-word should not break the active word
     if (k->vkCode == VK_CAPITAL) {
-        return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        return false;
     }
 
     _keycode = engineKey(k->vkCode);
@@ -1279,7 +1334,7 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
         }
         postUiAsync();
         _swallowedVks[vkByte] = true;
-        return 1;
+        return true;
     }
 
     HWND ew = vEmojiWindow.load(std::memory_order_relaxed);
@@ -1293,21 +1348,21 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
         if (k->vkCode == VK_PACKET) PostMessageW(ew, WM_APP + 12, k->scanCode, 0);
         else PostMessageW(ew, WM_APP + 10, k->vkCode, (LPARAM)(((_flag & F_SHIFT) ? 1u : 0u) | ((_flag & F_CONTROL) ? 2u : 0u) | ((_flag & F_ALT) ? 4u : 0u) | ((_flag & F_WIN) ? 8u : 0u) | ((_flag & F_CAPS) ? 16u : 0u)));
         _swallowedVks[vkByte] = true;
-        return 1;
+        return true;
     }
 
     if (_keycode == KEY_EMPTY) {
         _lastFlag = 0;
         _maskPendingMods = 0;
         ResetAllTypingState();
-        return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        return false;
     }
 
     // Blacklisted apps or UIPI-elevated apps: pass keys through transparently
     if (_isBlacklistActive || _uipiBlocked) {
         _lastFlag = 0;
         _maskPendingMods = 0;
-        return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        return false;
     }
 
     // Switch language hotkey (key+modifier)
@@ -1322,17 +1377,26 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
             }
             _lastFlag = 0;
             _swallowedVks[vkByte] = true;
-            return 1;
+            return true;
         }
     }
     _lastFlag = 0;
     _maskPendingMods = 0;
 
+    // Password fields (option, on by default): no Telex, gõ tắt, auto-correct or AutoCap, every key goes through
+    // as typed. Only a field UI Automation confirmed as a password field counts, so a slow or missing answer
+    // never turns Vietnamese typing off elsewhere. The language hotkey above still works.
+    if (_cfg.passwordFieldBypass && site::isConfirmedPasswordField()) {
+        if (!_inPasswordField) { _inPasswordField = true; ResetAllTypingState(); }
+        return false;
+    }
+    if (_inPasswordField) { _inPasswordField = false; ResetAllTypingState(); }
+
     // Backspace right after an automatic correction undoes it
     if (_keycode == KEY_DELETE && _autoFixUndo.active && !(OTHER_CONTROL_KEY)) {
         if (UndoAutoFixWithBackspace()) {
             _swallowedVks[vkByte] = true;
-            return 1;
+            return true;
         }
     }
     _autoFixUndo.active = false;
@@ -1340,6 +1404,7 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
     bool shift = (_flag & F_SHIFT) != 0;
     bool capsLock = (_flag & F_CAPS) != 0;
     bool autoCapThisKey = false;
+    bool macroJoinedKey = false;   // a soft delimiter that became part of a gõ tắt shortcut
     if (vAutoCapitalize) {
         autoCapThisKey = _autoCapHelper.processKey(_keycode, shift, capsLock, OTHER_CONTROL_KEY);
         // Not in a shell or a code editor (Enter ends a command: "git" must not become "Git"), and not in a
@@ -1360,26 +1425,30 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
     } else if (_keycode == KEY_DELETE) {
         macro::onBackspace();
     } else if (macro::isEnabled() && macro::isDelimiter(k->vkCode, _keycode, shift)) {
-        std::wstring repl;
-        int shortcutLen = 0;
-        if (macro::match(repl, shortcutLen, vLanguage != 0)) {
-            int removeCount = shortcutLen;
-            if (vLanguage != 0 && vKeyCurrentWordLength() > 0 && vKeyCurrentWordLength() <= shortcutLen) {
-                removeCount = vKeyCurrentWordLength();
-            }
+        // Gõ tắt matches what the screen shows: in Vietnamese mode the engine's word ("uow" is "ươ", tone keys
+        // included), in English mode the keys as typed.
+        std::wstring screenWord;
+        int screenKeys = 0;
+        const bool haveScreen = vLanguage != 0 && currentScreenWord(screenWord, screenKeys);
+        const std::wstring* sw = haveScreen ? &screenWord : nullptr;
+        wchar_t delimChar = (wchar_t)keyCodeToCharacter(_keycode | (shift ? CAPS_MASK : 0));
+        macro::Match m;
+        if (vLanguage != 0 && !haveScreen) {
+            macro::reset();   // a word longer than the engine keeps: what is on screen is unknown
+        } else if (delimChar && macro::continuesShortcut(delimChar, sw)) {
+            // "v.v", "ko?": the punctuation is part of a shortcut; the key itself goes on as usual
+            macro::commitWord(delimChar, sw);
+            macroJoinedKey = true;
+        } else if (macro::matchTyped(m, sw, screenKeys, vLanguage != 0)) {
+            const std::wstring& repl = m.text;
+            int removeCount = m.removeCount;
             int delay = getEffectiveDelayMs();
             if (vFixRecommendBrowser && _cachedIsBrowser) { wchar_t e = 0x202F; batchText(&e, 1); removeCount++; }
-            if (delay > 0 && removeCount > 0) {
-                batchBackspaces(removeCount);
-                flushBatch();
-                sleepWithTimerPrecision(delay);
-            } else if (removeCount > 0) {
-                batchBackspaces(removeCount);
-                flushBatch();
-            }
+            if (removeCount > 0) batchBackspaces(removeCount);
+            size_t split = removeCount > 0 ? _batch.size() : 0;
             batchText(repl.c_str(), (int)repl.size());
             batchDelimiterKey((WORD)k->vkCode, shift, _rawExtended);
-            flushBatch();
+            flushBatchSplit(split, delay);
 
             // Partial reset on purpose: preserve _autoCapHelper delimiter state (e.g. '.' or Enter after macro).
             resetTypingSession();
@@ -1388,14 +1457,31 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
             _autoCorrectUndoneRaw[0] = 0;
             macro::reset();
             _swallowedVks[vkByte] = true;
-            return 1;
+            return true;
         } else {
             macro::reset();
         }
     } else if (!(OTHER_CONTROL_KEY)) {
         bool upper = effectiveUpperForKey(_keycode, _flag, autoCapThisKey);
         Uint16 ch = keyCodeToCharacter(_keycode | (upper ? CAPS_MASK : 0));
-        if (ch) macro::onChar((wchar_t)ch, capsLock);
+        const bool engineBreak = isEngineOnlyBreak(_keycode, shift);
+        if (ch && vLanguage != 0 && macro::isEnabled() && (engineBreak || IS_NUMBER_KEY(_keycode))) {
+            // "a-b": the engine starts a new word at '-', and at a digit that begins a word ("5/5"), so keep what it
+            // showed before. A digit inside a word ("abc1", a VNI tone key) stays part of it.
+            std::wstring screenWord;
+            int screenKeys = 0;
+            if (!currentScreenWord(screenWord, screenKeys)) {
+                macro::reset();
+                macro::onChar((wchar_t)ch, capsLock);
+            } else if (engineBreak || screenWord.empty()) {
+                macro::commitWord((wchar_t)ch, &screenWord);
+                macroJoinedKey = true;
+            } else {
+                macro::onChar((wchar_t)ch, capsLock);
+            }
+        } else if (ch) {
+            macro::onChar((wchar_t)ch, capsLock);
+        }
     }
 
     if (vLanguage == 0) {
@@ -1407,12 +1493,14 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
                 memcpy(enSnapKeys, _enKeys, enSnapCount * sizeof(Uint32));
             }
             if (HandleEnglishKeyForAutoSwitch(autoCapThisKey)) {
+                macro::reset();   // the word on screen was rewritten
                 _swallowedVks[vkByte] = true;
-                return 1;
+                return true;
             }
             if (TryAutoCorrectAtBreak(shift, enSnapKeys, enSnapCount, enSnapValid)) {
+                macro::reset();   // the word on screen was rewritten
                 _swallowedVks[vkByte] = true;
-                return 1;
+                return true;
             }
         }
         if (autoCapThisKey) {
@@ -1422,19 +1510,20 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
                 batchText(&wc, 1);
                 flushBatch();
                 _swallowedVks[vkByte] = true;
-                return 1;
+                return true;
             }
         }
-        return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        return false;
     }
 
     if (vOtherLanguage && _otherInputLanguage && imeComposing()) {
-        return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        return false;
     }
 
     if (TryAutoCorrectAtBreak(shift)) {
+        macro::reset();   // the word on screen was rewritten
         _swallowedVks[vkByte] = true;
-        return 1;
+        return true;
     }
 
     vAutoSwitchRequest = -1;
@@ -1459,10 +1548,15 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
                 batchText(&wc, 1);
                 flushBatch();
                 _swallowedVks[vkByte] = true;
-                return 1;
+                return true;
             }
         }
-        return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        return false;
+    }
+    if (macroJoinedKey) {
+        // The engine rewrote the word before the break key: a spelling restore types its keys back, anything else
+        // leaves an unknown screen
+        if (pData->code == vRestore || pData->code == vRestoreAndStartNewSession) macro::onWordRestored(); else macro::reset();
     }
     if (pData->code == vWillProcess || pData->code == vRestore || pData->code == vRestoreAndStartNewSession) {
         bool autoSwitchAtBreak = vAutoSwitchRequest == 0 && !IsLetterKey(_keycode);
@@ -1471,23 +1565,63 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
         if (vAutoSwitchByTyping && vAutoSwitchRequest == 0) ApplyAutoSwitchToEnglish(correctedCount, autoSwitchAtBreak);
     }
     _swallowedVks[vkByte] = true;
+    return true;
+}
+
+static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode != HC_ACTION) return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+    _lastHookEventTick.store(GetTickCount(), std::memory_order_relaxed);
+    KBDLLHOOKSTRUCT* k = (KBDLLHOOKSTRUCT*)lParam;
+    if (k->dwExtraInfo == VIKEY_EVENT_TAG) return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+    // Text still held back by the delay must reach the app before this key: send it now (it queues behind
+    // this key), and if the key is to pass through, swallow it and send it again after that text.
+    bool hadDeferred = sendDeferredNow();
+    bool swallowed = handleKeyEvent(wParam, k);
+    if (!hadDeferred) return swallowed ? 1 : CallNextHookEx(_kbHook, nCode, wParam, lParam);
+    if (!swallowed) {
+        if (_uipiBlocked) return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        batchReinjectedKey(k, !(wParam == WM_KEYUP || wParam == WM_SYSKEYUP));
+    }
+    flushBatch();
     return 1;
 }
 
-static LRESULT CALLBACK mouseHook(int nCode, WPARAM wParam, LPARAM lParam) {
-    if (nCode == HC_ACTION) _lastHookEventTick.store(GetTickCount(), std::memory_order_relaxed);
-    if (nCode == HC_ACTION && (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN || wParam == WM_MBUTTONDOWN)) {
-        _lastFlag = 0;
-        _maskPendingMods = 0;
-        HWND ew = vEmojiWindow.load(std::memory_order_relaxed);
-        if (vEmojiOpen.load(std::memory_order_relaxed) && ew) {
-            RECT r; GetWindowRect(ew, &r); POINT p = ((MSLLHOOKSTRUCT*)lParam)->pt;
-            if (!PtInRect(&r, p)) PostMessageW(ew, WM_APP + 11, 0, 0);
-        }
-        _autoFixUndo.active = false; _autoCorrectUndoneRaw[0] = 0; TLNoteClick(); macro::reset(); _autoCapHelper.reset();
-        if (vLanguage == 0) ResetEnglishWord(true);
-        else vKeyHandleEvent(vKeyEvent::Mouse, vKeyEventState::MouseDown, 0);
+// A button press ends the word being typed (the caret may move) and closes the Emoji picker when outside it
+static void onMouseButtonDown(POINT pt) {
+    _lastFlag = 0;
+    _maskPendingMods = 0;
+    HWND ew = vEmojiWindow.load(std::memory_order_relaxed);
+    if (vEmojiOpen.load(std::memory_order_relaxed) && ew) {
+        RECT r; GetWindowRect(ew, &r);
+        if (!PtInRect(&r, pt)) PostMessageW(ew, WM_APP + 11, 0, 0);
     }
+    _autoFixUndo.active = false; _autoCorrectUndoneRaw[0] = 0; TLNoteClick(); macro::reset(); _autoCapHelper.reset();
+    if (vLanguage == 0) ResetEnglishWord(true);
+    else vKeyHandleEvent(vKeyEvent::Mouse, vKeyEventState::MouseDown, 0);
+}
+
+static LRESULT CALLBACK mouseHook(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode != HC_ACTION) return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+    _lastHookEventTick.store(GetTickCount(), std::memory_order_relaxed);
+    const MSLLHOOKSTRUCT* m = (const MSLLHOOKSTRUCT*)lParam;
+    if (m->dwExtraInfo == VIKEY_EVENT_TAG) return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+    if (wParam != WM_LBUTTONDOWN && wParam != WM_RBUTTONDOWN && wParam != WM_MBUTTONDOWN) return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+    if (!_deferred.empty()) {
+        // A click while text is held back would move the caret first and the text would land there: send the
+        // text, then click again where the cursor is (its button-up passes through as usual).
+        sendDeferredNow();
+        if (!_uipiBlocked) {
+            INPUT in = {};
+            in.type = INPUT_MOUSE;
+            in.mi.dwFlags = wParam == WM_LBUTTONDOWN ? MOUSEEVENTF_LEFTDOWN : wParam == WM_RBUTTONDOWN ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_MIDDLEDOWN;
+            in.mi.dwExtraInfo = VIKEY_EVENT_TAG;
+            if (SendInput(1, &in, sizeof(INPUT)) == 1) {
+                onMouseButtonDown(m->pt);
+                return 1;
+            }
+        }
+    }
+    onMouseButtonDown(m->pt);
     return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
 }
 
@@ -1525,6 +1659,7 @@ static LRESULT CALLBACK hookMsgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_HOOK_INSERT_TEXT: {
         auto* txt = (std::wstring*)lp;
         if (txt) {
+            sendDeferredNow();
             ResetAllTypingState();
             batchText(txt->c_str(), (int)txt->size());
             flushBatch();
@@ -1537,6 +1672,9 @@ static LRESULT CALLBACK hookMsgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         _lastFlag = 0;
         _maskPendingMods = 0;
         return 0;
+    case WM_TIMER:
+        if (wp == DEFERRED_TIMER_ID) { sendDeferredNow(); return 0; }
+        break;
     case WM_HOOK_REINSTALL:
         installInputHooks();
         resyncModifierFlags();
@@ -1558,11 +1696,7 @@ static void hookThreadProc(CoreSettings initialCfg, std::vector<BYTE> smartData)
 
     pData = (vKeyHookState*)vKeyInit();
     initSmartSwitchKey(smartData.data(), (int)smartData.size());
-    static const std::vector<std::string> browserExes = {
-        "chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe",
-        "opera.exe", "opera_gx.exe", "firefox.exe", "chromium.exe", "arc.exe"
-    };
-    sanitizeSmartSwitchKeyEntries(browserExes);
+    sanitizeSmartSwitchKeyEntries(site::browserExeNames());
     saveSmartSwitchKeyData();
 
     applySettingsOnHookThread(initialCfg);
@@ -1580,6 +1714,7 @@ static void hookThreadProc(CoreSettings initialCfg, std::vector<BYTE> smartData)
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    sendDeferredNow();
 
     if (_kbHook) UnhookWindowsHookEx(_kbHook);
     if (_mouseHook) UnhookWindowsHookEx(_mouseHook);

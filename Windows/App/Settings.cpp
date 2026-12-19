@@ -6,6 +6,8 @@
 // control and rounded groups look like the macOS ones; text with emoji through DirectWrite.
 // Modified for HKey by nghoang1288, 2026-11-01 - 2026-12-07:
 //   - Add HKey branding/About links, RotationalTone, Blacklist, AutoCorrect, Terminal delay, and AutoCap settings UI.
+// Modified for HKey, 2026-12-19:
+//   - Teencode and password-field bypass toggles; typing log read on a worker thread (H10, H12).
 #ifndef _HAS_STD_BYTE
 #define _HAS_STD_BYTE 0
 #endif
@@ -27,12 +29,14 @@
 namespace Gdiplus { using std::min; using std::max; }
 #include <gdiplus.h>
 #include <algorithm>
+#include <atomic>
 #include <deque>
 #include <string>
 #include <vector>
 #include <map>
 #include <unordered_map>
 #include <fstream>
+#include <thread>
 #include <functional>
 #include <tlhelp32.h>
 #pragma comment(lib, "comctl32.lib")
@@ -322,7 +326,7 @@ static void destroyChildren(HWND h) { std::vector<HWND> kids; for (HWND c = GetW
 // ---- main window -----------------------------------------------------------------------------
 enum { C_SEG = 200, C_HOTKEY, C_BEEP, C_AUTO, C_PAUSE, C_SMART, C_SITE, C_MARK, C_SPELL, C_RESTORE, C_MACRO, C_MACROFILE, C_LOGIN, C_UPDATE, C_LOGKEYS, C_EMOJI, C_EMOJIKEY,
        C_ROTATION, C_BLACKLIST_TOGGLE, C_BLACKLIST_BTN,
-       C_AUTOCAP, C_AUTOCORRECT, C_TERMDELAY_TOGGLE, C_TERMDELAY_MS, C_FEEDBACK,
+       C_AUTOCAP, C_AUTOCORRECT, C_TERMDELAY_TOGGLE, C_TERMDELAY_MS, C_FEEDBACK, C_TEENCODE, C_PWBYPASS,
        BL_LIST = 280, BL_ADD_RUNNING, BL_ADD_FILE, BL_REMOVE, BL_RESET, BL_CLOSE,
        L_REFRESH = 300, L_OPEN, L_CLEAR, A_LINK = 400, O_BACK = 500, O_NEXT, O_REC, O_BEEP, O_EMOJI, O_EMOJIKEY, O_EDIT = 520 };
 static void showBlacklistDialog(HWND parent);
@@ -402,7 +406,7 @@ static void buildMain() {
     toggleRow(L"Tự chuyển Anh/Việt", L"Gõ một từ tiếng Anh khi đang ở tiếng Việt (hoặc ngược lại), HKey tự sửa từ đó và chuyển chế độ. Bấm Xoá ngay sau đó để hoàn tác.", C_AUTO, prefs::getInt(L"AutoSwitchByTyping", 1) != 0);
     toggleRow(L"Tạm dừng 5 giây", L"Khi bạn tự bấm chuyển Anh/Việt, HKey không tự chuyển trong 5 giây, để giữ đúng lựa chọn của bạn.", C_PAUSE, prefs::getInt(L"PauseAutoAfterManual", 1) != 0);
     toggleRow(L"Nhớ theo ứng dụng", L"HKey nhớ bạn dùng tiếng Anh hay tiếng Việt ở mỗi ứng dụng và tự chuyển lại khi bạn quay về ứng dụng đó.", C_SMART, prefs::getInt(L"UseSmartSwitchKey", 1) != 0);
-    toggleRow(L"Nhớ theo trang web", L"Trong Chrome, Edge, Brave, Vivaldi, Opera, Firefox: nhớ tiếng Anh hay tiếng Việt cho từng trang web. Chỉ đọc địa chỉ tab đang mở, ngay trên máy bạn.", C_SITE, prefs::getInt(L"SmartSwitchPerSite", 1) != 0);
+    toggleRow(L"Nhớ theo trang web", L"Trong Chrome, Edge, Cốc Cốc, Brave, Vivaldi, Opera, Firefox: nhớ tiếng Anh hay tiếng Việt cho từng trang web. Chỉ đọc địa chỉ tab đang mở, ngay trên máy bạn.", C_SITE, prefs::getInt(L"SmartSwitchPerSite", 1) != 0);
     endGroup();
     beginGroup(L"Gõ tiếng Việt");
     HWND mark = row(L"Đặt dấu", L"Vị trí dấu thanh với oa, oe, uy: kiểu mới (hoà, thuý) hoặc kiểu cũ (hòa, thúy).", L"COMBOBOX", C_MARK, 130, 200, CBS_DROPDOWNLIST | WS_TABSTOP);
@@ -413,6 +417,8 @@ static void buildMain() {
     toggleRow(L"Kiểm tra chính tả", L"Chỉ bỏ dấu khi từ đang gõ đúng quy tắc chính tả tiếng Việt.", C_SPELL, prefs::getInt(L"Spelling", 1) != 0);
     toggleRow(L"Trả lại phím khi sai", L"Khi gõ xong một từ sai chính tả tiếng Việt, HKey trả lại đúng các phím bạn đã gõ.", C_RESTORE, prefs::getInt(L"RestoreIfInvalidWord", 1) != 0);
     toggleRow(L"Tự sửa lỗi gõ", L"Tự sửa từ gõ nhầm hoặc đảo phím khi bấm dấu cách (vd: cso → có, teh → the). Bấm Xoá ngay sau đó để hoàn tác.", C_AUTOCORRECT, prefs::getInt(L"AutoCorrect", 1) != 0);
+    toggleRow(L"Chính tả teencode", L"Giữ kiểu viết chat như zui zẻ, zậy, gòy, thík (chỉ các từ có trong từ điển teencode) thay vì trả lại phím đã gõ. \"zero\", \"look\" vẫn là tiếng Anh.", C_TEENCODE, prefs::getInt(L"Teencode", 0) != 0);
+    toggleRow(L"Bỏ qua ô mật khẩu", L"Trong ô mật khẩu, HKey không bỏ dấu, không gõ tắt, không tự sửa: phím bạn gõ đi nguyên văn. Phím chuyển Anh/Việt vẫn dùng được.", C_PWBYPASS, prefs::getInt(L"PasswordFieldBypass", 1) != 0);
     endGroup();
     beginGroup(L"Gõ tắt");
     toggleRow(L"Bật gõ tắt", L"Tự động thay thế từ viết tắt bằng từ đầy đủ khi gõ phím cách hoặc dấu câu (macro.txt).", C_MACRO, prefs::getInt(L"UseMacro", 1) != 0);
@@ -420,7 +426,7 @@ static void buildMain() {
     SetWindowTextW(btnMacro, L"Mở file…"); setBg(btnMacro, GROUP);
     endGroup();
     beginGroup(L"Chế độ Game & Blacklist");
-    toggleRow(L"Bật loại trừ ứng dụng", L"Tự động giữ tiếng Anh khi dùng ứng dụng đồ họa (Photoshop, AutoCAD...) hoặc game.", C_BLACKLIST_TOGGLE, prefs::isBlacklistEnabled());
+    toggleRow(L"Bật loại trừ ứng dụng", L"Tự động giữ tiếng Anh khi dùng ứng dụng đồ họa (Photoshop, AutoCAD...), game, hoặc điều khiển máy từ xa (Remote Desktop, AnyDesk, TeamViewer...).", C_BLACKLIST_TOGGLE, prefs::isBlacklistEnabled());
     HWND btnBlacklist = row(L"Danh sách loại trừ", L"Quản lý danh sách các ứng dụng và game tự động chuyển sang tiếng Anh.", L"VikeyButton", C_BLACKLIST_BTN, 130, 26, WS_TABSTOP);
     SetWindowTextW(btnBlacklist, L"Quản lý danh sách…"); setBg(btnBlacklist, GROUP);
     endGroup();
@@ -493,6 +499,8 @@ static LRESULT CALLBACK mainProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case C_SPELL: flag(L"Spelling"); break;
         case C_RESTORE: flag(L"RestoreIfInvalidWord"); break;
         case C_AUTOCORRECT: flag(L"AutoCorrect"); break;
+        case C_TEENCODE: flag(L"Teencode"); break;
+        case C_PWBYPASS: flag(L"PasswordFieldBypass"); break;
         case C_MACRO: flag(L"UseMacro"); break;
         case C_MACROFILE: macro::openMacroFile(); break;
         case C_BLACKLIST_TOGGLE: prefs::setBlacklistEnabled(toggleOn(c)); core::reloadSettings(); refreshEnabled(); break;
@@ -1028,11 +1036,8 @@ static LRESULT CALLBACK blacklistProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         }
         case BL_RESET: {
-            if (MessageBoxW(h, L"Đặt lại danh sách loại trừ về mặc định (các ứng dụng game và đồ họa phổ biến)?", L"Xác nhận", MB_YESNO | MB_ICONQUESTION) == IDYES) {
-                prefs::setBlacklist({
-                    L"photoshop.exe", L"illustrator.exe", L"acad.exe", L"valorant.exe",
-                    L"league of legends.exe", L"cs2.exe", L"dota2.exe", L"genshinimpact.exe", L"overwatch.exe"
-                });
+            if (MessageBoxW(h, L"Đặt lại danh sách loại trừ về mặc định (game, ứng dụng đồ họa phổ biến và các ứng dụng điều khiển máy từ xa)?", L"Xác nhận", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                prefs::setBlacklist(prefs::defaultBlacklist());
                 loadBlacklistToListBox(_blList);
                 core::reloadSettings();
             }
@@ -1135,6 +1140,49 @@ static Period sumStats(int days) {   // TLStat_<day>_<name> registry values
     }
     RegCloseKey(h); return p;
 }
+struct LogRow { std::wstring time, place, title, detail; LPARAM kind = 0; };
+static const UINT WM_LOG_ROWS = WM_APP + 21;   // wParam = generation, lParam = std::vector<LogRow>* (the window frees it)
+static std::atomic<unsigned> _logGen{0};
+// The last 300 events of typing-log.jsonl, newest first, from at most its last 512 KB. Worker thread: no UI calls.
+static std::vector<LogRow> readLogTail(const std::wstring& path) {
+    std::deque<std::string> lines;
+    std::ifstream f(path.c_str(), std::ios::binary | std::ios::ate);
+    if (f) {
+        std::streamoff fsize = f.tellg();
+        const std::streamoff tailBytes = 512 * 1024;
+        if (fsize > tailBytes) {
+            f.seekg(fsize - tailBytes);
+            std::string discard;
+            std::getline(f, discard);
+        } else {
+            f.seekg(0);
+        }
+        std::string l;
+        while (std::getline(f, l)) {
+            if (!l.empty()) {
+                if (lines.size() >= 300) lines.pop_front();
+                lines.push_back(std::move(l));
+            }
+        }
+    }
+    std::vector<LogRow> rows;
+    rows.reserve(lines.size());
+    for (auto li = lines.rbegin(); li != lines.rend(); ++li) {
+        std::wstring j = fromUtf8(*li); std::wstring e = jget(j, L"e"), to = jget(j, L"to") == L"vi" ? L"Tiếng Việt" : L"Anh", t = jget(j, L"t");
+        LogRow r;
+        r.time = t.size() >= 19 ? t.substr(5, 14) : t; for (auto& ch : r.time) if (ch == L'T') ch = L' ';
+        std::wstring app = jget(j, L"app"), site = jget(j, L"site"); r.place = site.empty() ? app : app + L" · " + site;
+        if (e == L"word") { r.title = jget(j, L"lang") == L"vi" ? L"Từ (Việt)" : L"Từ (Anh)"; r.detail = jget(j, L"keys") + L"   [" + jget(j, L"end") + L"]"; }
+        else if (e == L"auto") { r.title = L"Tự chuyển → " + to; std::wstring rule = jget(j, L"rule"); r.detail = rule == L"vi_word_to_en" ? L"từ tiếng Anh gõ khi đang ở Tiếng Việt" : rule == L"en_word_to_vi" ? L"từ tiếng Việt gõ khi đang ở Anh" : L"gõ dấu hai lần"; }
+        else if (e == L"manual") { r.title = L"Chuyển tay → " + to; r.detail = (jget(j, L"via") == L"menu" ? L"bằng menu" : L"bằng phím tắt") + std::wstring(jget(j, L"after_auto") == L"true" ? L", ngay sau tự chuyển" : L""); }
+        else if (e == L"undo") { r.title = L"Hoàn tác → " + to; r.detail = L"bằng Delete"; }
+        else if (e == L"context") { r.title = L"Theo app/web → " + to; }
+        else { r.title = e; }
+        r.kind = e == L"manual" || e == L"undo" ? 1 : (e == L"word" ? 0 : 2);
+        rows.push_back(std::move(r));
+    }
+    return rows;
+}
 static void refreshLog() {
     core::flushTypingLog();
     Period p1 = sumStats(1), p7 = sumStats(7), pa = sumStats(0);
@@ -1155,46 +1203,32 @@ static void refreshLog() {
             ListView_SetItemText(_logGrid, r, c + 1, (LPWSTR)v.c_str());
         }
     }
-    // events, newest first (read only tail of file so 20MB logs open instantly)
-    std::deque<std::string> lines;
-    std::ifstream f(core::typingLogPath().c_str(), std::ios::binary | std::ios::ate);
-    if (f) {
-        std::streamoff fsize = f.tellg();
-        const std::streamoff tailBytes = 512 * 1024;
-        if (fsize > tailBytes) {
-            f.seekg(fsize - tailBytes);
-            std::string discard;
-            std::getline(f, discard);
-        } else {
-            f.seekg(0);
-        }
-        std::string l;
-        while (std::getline(f, l)) {
-            if (!l.empty()) {
-                if (lines.size() >= 300) lines.pop_front();
-                lines.push_back(std::move(l));
-            }
-        }
-    }
+    // Events, newest first: read on a worker thread (the file can be 20 MB; only its tail is read) and shown when ready
+    unsigned gen = ++_logGen;
+    HWND target = _logWin;
+    std::wstring path = core::typingLogPath();
+    std::thread([gen, target, path]() {
+        auto* rows = new std::vector<LogRow>(readLogTail(path));
+        if (!PostMessageW(target, WM_LOG_ROWS, gen, (LPARAM)rows)) delete rows;
+    }).detach();
+}
+static void showLogRows(std::vector<LogRow>* rows) {
     ListView_DeleteAllItems(_logList);
     int n = 0;
-    for (auto li = lines.rbegin(); li != lines.rend() && n < 300; ++li, ++n) {
-        std::wstring j = fromUtf8(*li); std::wstring e = jget(j, L"e"), to = jget(j, L"to") == L"vi" ? L"Tiếng Việt" : L"Anh", t = jget(j, L"t");
-        std::wstring time = t.size() >= 19 ? t.substr(5, 14) : t; for (auto& ch : time) if (ch == L'T') ch = L' ';
-        std::wstring app = jget(j, L"app"), site = jget(j, L"site"); std::wstring place = site.empty() ? app : app + L" · " + site;
-        std::wstring title, detail;
-        if (e == L"word") { title = jget(j, L"lang") == L"vi" ? L"Từ (Việt)" : L"Từ (Anh)"; detail = jget(j, L"keys") + L"   [" + jget(j, L"end") + L"]"; }
-        else if (e == L"auto") { title = L"Tự chuyển → " + to; std::wstring r = jget(j, L"rule"); detail = r == L"vi_word_to_en" ? L"từ tiếng Anh gõ khi đang ở Tiếng Việt" : r == L"en_word_to_vi" ? L"từ tiếng Việt gõ khi đang ở Anh" : L"gõ dấu hai lần"; }
-        else if (e == L"manual") { title = L"Chuyển tay → " + to; detail = (jget(j, L"via") == L"menu" ? L"bằng menu" : L"bằng phím tắt") + std::wstring(jget(j, L"after_auto") == L"true" ? L", ngay sau tự chuyển" : L""); }
-        else if (e == L"undo") { title = L"Hoàn tác → " + to; detail = L"bằng Delete"; }
-        else if (e == L"context") { title = L"Theo app/web → " + to; }
-        else { title = e; }
-        LVITEMW it = {}; it.mask = LVIF_TEXT | LVIF_PARAM; it.iItem = n; it.pszText = (LPWSTR)time.c_str(); it.lParam = e == L"manual" || e == L"undo" ? 1 : (e == L"word" ? 0 : 2); ListView_InsertItem(_logList, &it);
-        ListView_SetItemText(_logList, n, 1, (LPWSTR)place.c_str()); ListView_SetItemText(_logList, n, 2, (LPWSTR)title.c_str()); ListView_SetItemText(_logList, n, 3, (LPWSTR)detail.c_str());
+    for (const LogRow& r : *rows) {
+        LVITEMW it = {}; it.mask = LVIF_TEXT | LVIF_PARAM; it.iItem = n; it.pszText = (LPWSTR)r.time.c_str(); it.lParam = r.kind; ListView_InsertItem(_logList, &it);
+        ListView_SetItemText(_logList, n, 1, (LPWSTR)r.place.c_str()); ListView_SetItemText(_logList, n, 2, (LPWSTR)r.title.c_str()); ListView_SetItemText(_logList, n, 3, (LPWSTR)r.detail.c_str());
+        n++;
     }
 }
 static LRESULT CALLBACK logProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_LOG_ROWS: {
+        auto* rows = (std::vector<LogRow>*)lp;
+        if (rows && (unsigned)wp == _logGen.load() && _logList) showLogRows(rows);   // an older read is dropped
+        delete rows;
+        return 0;
+    }
     case WM_COMMAND:
         if (LOWORD(wp) == L_REFRESH) refreshLog();
         else if (LOWORD(wp) == L_OPEN) { core::flushTypingLog(); std::wstring p = core::typingLogPath(); if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + p + L"\"").c_str(), nullptr, SW_SHOW); else ShellExecuteW(nullptr, L"open", prefs::appDataDir().c_str(), nullptr, nullptr, SW_SHOW); }
@@ -1221,7 +1255,12 @@ static LRESULT CALLBACK logProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE: DestroyWindow(h); return 0;
-    case WM_DESTROY: _logWin = nullptr; return 0;
+    case WM_DESTROY: {
+        MSG m;   // a read that finished just before the window closed: free its rows
+        while (PeekMessageW(&m, h, WM_LOG_ROWS, WM_LOG_ROWS, PM_REMOVE)) delete (std::vector<LogRow>*)m.lParam;
+        _logWin = nullptr; _logList = nullptr;
+        return 0;
+    }
     }
     return DefWindowProcW(h, msg, wp, lp);
 }

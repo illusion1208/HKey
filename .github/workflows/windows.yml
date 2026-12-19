@@ -133,6 +133,36 @@ jobs:
           }
           # Transitional asset for updaters on 1.2.x
           Copy-Item "artifacts/HKey-windows-x64/HKey.exe" -Destination "dist/HKey.exe" -Force
+      # H7: update.txt lists every .exe the updater may fetch, with its SHA-256 and size; HKey built with
+      # Windows/App/update_pubkey.txt installs an update only with a valid update.txt.sig. With the secret
+      # HKEY_UPDATE_SIGNING_KEY (the 64-hex seed) the job signs it here; otherwise sign it locally with
+      # hkey_sign and upload update.txt.sig before publishing the draft.
+      - name: Update manifest (update.txt)
+        shell: pwsh
+        env:
+          HKEY_UPDATE_SIGNING_KEY: ${{ secrets.HKEY_UPDATE_SIGNING_KEY }}
+        run: |
+          $files = Get-ChildItem dist -File -Filter *.exe | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "file $($_.Name) $h $($_.Length)"
+          }
+          $lines = @('hkey-update 1', "version $env:VER") + @($files)
+          [IO.File]::WriteAllText("$PWD/dist/update.txt", (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
+          Get-Content dist/update.txt | Out-Host
+          if ($env:HKEY_UPDATE_SIGNING_KEY) {
+            cmake -S Windows -B build-sign -A x64
+            if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
+            cmake --build build-sign --config Release --target hkey_sign
+            if ($LASTEXITCODE -ne 0) { throw "hkey_sign build failed" }
+            & build-sign/tools/hkey_sign.exe sign env:HKEY_UPDATE_SIGNING_KEY dist/update.txt
+            if ($LASTEXITCODE -ne 0) { throw "Signing update.txt failed" }
+            if (Test-Path Windows/App/update_pubkey.txt) {
+              & build-sign/tools/hkey_sign.exe verify Windows/App/update_pubkey.txt dist/update.txt
+              if ($LASTEXITCODE -ne 0) { throw "update.txt.sig does not match Windows/App/update_pubkey.txt" }
+            }
+          } elseif (Test-Path Windows/App/update_pubkey.txt) {
+            Write-Host "::warning::update.txt is not signed: sign it with hkey_sign and upload update.txt.sig before publishing the draft, or HKey will refuse this update."
+          }
       - name: SHA256SUMS
         shell: pwsh
         run: |

@@ -63,4 +63,9 @@ print(("real-data auto-correct: ok" if ok else "FAIL real-data auto-correct") + 
 sys.exit(0 if ok else 1)
 PY
 else echo "real-data auto-correct: skipped (no ~/Work/vikey-data)"; fi
+# H7 signed updates: TweetNaCl Ed25519 (RFC 8032 vectors) and the update.txt parser that HKey.exe uses
+W=../../Windows/App; T=${TMPDIR:-/tmp}
+clang -O2 -w -c $W/third_party/tweetnacl.c -o $T/hkey_tweetnacl.o &&
+  clang++ -std=c++17 -O2 -w ${=EXTRA} -I$W -o $T/update_manifest_test ../../Windows/Tests/update_manifest_test.cpp $W/UpdateManifest.cpp $T/hkey_tweetnacl.o &&
+  $T/update_manifest_test || rc=1
 exit $rc

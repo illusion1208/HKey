@@ -1,5 +1,7 @@
 // Modified for HKey by nghoang1288, 2026-11-01 - 2026-12-07:
 //   - Store preferences under HKCU\Software\HKey, add blacklist/Terminal delay/AutoCap settings, and migrate legacy Task Scheduler autostart.
+// Modified for HKey, 2026-12-19:
+//   - Remote desktop clients in the default blacklist, added once to saved lists (H12).
 #include "Prefs.h"
 #include <shlobj.h>
 #include <shellapi.h>
@@ -130,7 +132,12 @@ void cleanupLegacyAdminTask() {
     }
 }
 
-static const wchar_t* DEFAULT_BLACKLIST = L"photoshop.exe;illustrator.exe;acad.exe;valorant.exe;league of legends.exe;cs2.exe;dota2.exe;genshinimpact.exe;overwatch.exe";
+// Graphics apps and games where Telex gets in the way, then remote desktop clients (from Vikey D73): the remote
+// computer has its own input method, so the keys must reach it as typed.
+#define HKEY_BLACKLIST_APPS L"photoshop.exe;illustrator.exe;acad.exe;valorant.exe;league of legends.exe;cs2.exe;dota2.exe;genshinimpact.exe;overwatch.exe"
+#define HKEY_BLACKLIST_REMOTE L"mstsc.exe;msrdc.exe;msrdcw.exe;teamviewer.exe;anydesk.exe;rustdesk.exe;parsecd.exe;vncviewer.exe;cdviewer.exe;wfica32.exe;vmware-view.exe;vmware-remotemks.exe;moonlight.exe"
+static const wchar_t* DEFAULT_BLACKLIST = HKEY_BLACKLIST_APPS L";" HKEY_BLACKLIST_REMOTE;
+static const int BLACKLIST_DEFAULTS_VERSION = 2;   // 2: remote desktop clients added
 
 bool isBlacklistEnabled() {
     return getInt(L"BlacklistEnabled", 1) != 0;
@@ -162,6 +169,30 @@ std::vector<std::wstring> getBlacklist() {
         }
     }
     return list;
+}
+
+static std::vector<std::wstring> splitList(const wchar_t* raw) {
+    std::vector<std::wstring> out;
+    std::wstringstream ss(raw);
+    std::wstring item;
+    while (std::getline(ss, item, L';')) if (!item.empty()) out.push_back(item);
+    return out;
+}
+
+std::vector<std::wstring> defaultBlacklist() {
+    return splitList(DEFAULT_BLACKLIST);
+}
+
+void migrateBlacklistDefaults() {
+    if (getInt(L"BlacklistDefaultsVersion", 0) >= BLACKLIST_DEFAULTS_VERSION) return;
+    if (has(L"Blacklist")) {   // a list the user saved: add the remote desktop clients once, keep everything else
+        std::vector<std::wstring> list = getBlacklist();
+        for (const std::wstring& app : splitList(HKEY_BLACKLIST_REMOTE)) {
+            if (std::find(list.begin(), list.end(), app) == list.end()) list.push_back(app);
+        }
+        setBlacklist(list);
+    }
+    setInt(L"BlacklistDefaultsVersion", BLACKLIST_DEFAULTS_VERSION);   // a client removed later stays removed
 }
 
 void setBlacklist(const std::vector<std::wstring>& list) {

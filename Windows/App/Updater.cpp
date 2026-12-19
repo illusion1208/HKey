@@ -1,8 +1,12 @@
 // Modified for HKey by nghoang1288, 2026-11-01 - 2026-12-07:
 //   - Replace Sparkle/vikey.app appcast with GitHub Releases updater and SHA-256 verification.
+// Modified for HKey, 2026-12-19:
+//   - H7: when built with an update public key, require an Ed25519-signed update.txt for every update.
+//   - A portable copy updated through UAC is started again without administrator rights.
 #include "Updater.h"
 #include "HKeyVersion.h"
 #include "Prefs.h"
+#include "UpdateManifest.h"
 #include "resource.h"
 #include <winhttp.h>
 #include <shellapi.h>
@@ -35,12 +39,26 @@ static const wchar_t* ARCH = L"x64";
 
 static const wchar_t* DEFAULT_REPO = L"nghoang1288/HKey";
 
+// H7: built from Windows/App/update_pubkey.txt. With a key, an update is installed only when the release's
+// update.txt carries a valid signature of this key, names the same version, and lists the file's SHA-256
+// and size. Without one (no key committed yet), the SHA-256 checks below are all there is.
+#ifdef HKEY_UPDATE_PUBKEY
+static const char* UPDATE_PUBKEY = HKEY_UPDATE_PUBKEY;
+#else
+static const char* UPDATE_PUBKEY = "";
+#endif
+static const char* MANIFEST_ASSET = "update.txt";
+static const char* MANIFEST_SIG_ASSET = "update.txt.sig";
+
 struct Release {
     std::wstring version;
     std::string assetName;
     std::wstring url;
     std::wstring sha256Url;
+    std::wstring manifestUrl;     // update.txt
+    std::wstring manifestSigUrl;  // update.txt.sig
     std::string sha256;       // 64 lowercase hex chars
+    bool signedManifest = false;  // sha256/length come from a verified update.txt
     std::wstring releasePage;
     std::wstring notes;
     unsigned long long length = 0;
@@ -314,6 +332,10 @@ static bool parseGitHubRelease(const std::string& json, Release& out) {
             if (isHttpsUrl(downloadUrl)) {
                 if (name == "SHA256SUMS.txt") {
                     out.sha256Url = widen(downloadUrl);
+                } else if (name == MANIFEST_ASSET) {
+                    out.manifestUrl = widen(downloadUrl);
+                } else if (name == MANIFEST_SIG_ASSET) {
+                    out.manifestSigUrl = widen(downloadUrl);
                 } else {
                     bool archMatch = (name.find(archStr) != std::string::npos);
                     bool isSetup = endsWith(name, "-Setup.exe") || (name.find("Setup.exe") != std::string::npos);
@@ -427,6 +449,52 @@ cleanup:
     if (hash) BCryptDestroyHash(hash);
     if (alg) BCryptCloseAlgorithmProvider(alg, 0);
     return hex;
+}
+
+// H7: checks update.txt against the built-in key and takes the asset's SHA-256 and size from it.
+static bool verifySignedManifest(Release& r, std::wstring& errOut) {
+    if (!*UPDATE_PUBKEY) return true;
+    if (r.manifestUrl.empty() || r.manifestSigUrl.empty()) {
+        errOut = L"Bản phát hành này chưa được ký (thiếu update.txt hoặc update.txt.sig), HKey không cài bản chưa ký.";
+        return false;
+    }
+    std::vector<unsigned char> textData, sigData;
+    int code = 0;
+    if (!httpGet(r.manifestUrl, textData, code, 64 * 1024) || code != 200 || textData.empty() ||
+        !httpGet(r.manifestSigUrl, sigData, code, 4 * 1024) || code != 200 || sigData.empty()) {
+        errOut = L"Không tải được chữ ký của bản cập nhật từ GitHub.";
+        return false;
+    }
+    std::string text(textData.begin(), textData.end());
+    std::string sig(sigData.begin(), sigData.end());
+    if (!manifest::verify(text, sig, UPDATE_PUBKEY)) {
+        errOut = L"Chữ ký Ed25519 của bản cập nhật không hợp lệ: bản phát hành có thể đã bị thay. HKey không cài bản này.";
+        return false;
+    }
+    manifest::Manifest m;
+    std::string parseErr;
+    if (!manifest::parse(text, m, parseErr)) {
+        errOut = L"File update.txt đã ký nhưng sai định dạng.";
+        return false;
+    }
+    // A valid old manifest moved onto a newer tag must not downgrade or replay an older build
+    if (widen(m.version) != r.version || compareVersions(widen(m.version), widen(HKEY_VERSION)) <= 0) {
+        errOut = L"Phiên bản trong update.txt đã ký không khớp bản phát hành.";
+        return false;
+    }
+    const manifest::FileEntry* f = manifest::findFile(m, r.assetName);
+    if (!f) {
+        errOut = L"File cập nhật không có trong update.txt đã ký.";
+        return false;
+    }
+    if ((!r.sha256.empty() && toLowerAscii(r.sha256) != f->sha256) || (r.length && r.length != f->size)) {
+        errOut = L"Thông tin file trên GitHub không khớp update.txt đã ký.";
+        return false;
+    }
+    r.sha256 = f->sha256;
+    r.length = f->size;
+    r.signedManifest = true;
+    return true;
 }
 
 static bool resolveExpectedSha256(Release& r, std::wstring& errOut) {
@@ -576,6 +644,7 @@ static bool download(Release& r, std::wstring& errOut) {
         errOut = L"Không tìm thấy đường dẫn tải bản cập nhật.";
         return false;
     }
+    if (!verifySignedManifest(r, errOut)) return false;
     if (!resolveExpectedSha256(r, errOut)) return false;
 
     std::vector<unsigned char> file;
@@ -638,6 +707,52 @@ static bool spawnProcess(const std::wstring& exePath, const std::wstring& cmdArg
     return true;
 }
 
+// Starts `stagedExe --relaunch-after <handle> "<target>"` without elevation, handing it the elevated helper's
+// process handle (only that one is inherited).
+static bool spawnRelauncher(const std::wstring& stagedExe, HANDLE elevatedHelper, const std::wstring& targetExe) {
+    HANDLE inheritable = nullptr;
+    if (!DuplicateHandle(GetCurrentProcess(), elevatedHelper, GetCurrentProcess(), &inheritable,
+                         SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, TRUE, 0)) {
+        return false;
+    }
+    SIZE_T attrSize = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+    std::vector<unsigned char> attrBuf(attrSize);
+    auto* attrs = (LPPROC_THREAD_ATTRIBUTE_LIST)attrBuf.data();
+    bool ok = false;
+    if (attrSize && InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize)) {
+        if (UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inheritable, sizeof(inheritable), nullptr, nullptr)) {
+            std::wstring cmdLine = L"\"" + stagedExe + L"\" --relaunch-after " +
+                                   std::to_wstring((unsigned long long)(UINT_PTR)inheritable) + L" \"" + targetExe + L"\"";
+            STARTUPINFOEXW si = {};
+            si.StartupInfo.cb = sizeof(si);
+            si.lpAttributeList = attrs;
+            PROCESS_INFORMATION pi = {};
+            if (CreateProcessW(stagedExe.c_str(), &cmdLine[0], nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT,
+                               nullptr, dirOfPath(targetExe).c_str(), &si.StartupInfo, &pi)) {
+                CloseHandle(pi.hProcess);
+                CloseHandle(pi.hThread);
+                ok = true;
+            }
+        }
+        DeleteProcThreadAttributeList(attrs);
+    }
+    CloseHandle(inheritable);
+    return ok;
+}
+
+// --relaunch-after: waits for the elevated helper, then starts HKey as the user (cleaning up after a good swap).
+static int relaunchAfterElevatedUpdate(HANDLE elevatedHelper, const std::wstring& targetExe) {
+    DWORD exitCode = 1;
+    if (elevatedHelper) {
+        if (WaitForSingleObject(elevatedHelper, 120000) == WAIT_OBJECT_0) GetExitCodeProcess(elevatedHelper, &exitCode);
+        CloseHandle(elevatedHelper);
+    }
+    if (!fileExists(targetExe)) return 1;
+    std::wstring args = exitCode == 0 ? L"--cleanup-update \"" + currentExePath() + L"\"" : L"";
+    return spawnProcess(targetExe, args, dirOfPath(targetExe)) ? 0 : 1;
+}
+
 static bool launchPendingUpdate(const std::wstring& path, const std::string& expectedSha256, bool isInstaller,
                                 bool silent, bool relaunch, std::wstring& errOut) {
     if (!verifyStagedFileOnDisk(path, expectedSha256, errOut)) return false;
@@ -666,10 +781,24 @@ static bool launchPendingUpdate(const std::wstring& path, const std::string& exp
     if (canWriteToDir(targetDir)) {
         if (spawnProcess(path, args, targetDir)) return true;
     }
-    HINSTANCE h = ShellExecuteW(nullptr, L"runas", path.c_str(), args.c_str(), targetDir.c_str(), SW_SHOWNORMAL);
-    if ((INT_PTR)h <= 32) {
+    // The folder needs administrator rights. The elevated helper only swaps the file (relaunch 0); starting
+    // HKey from it would leave HKey running as administrator. A helper without elevation waits for it and
+    // starts HKey as the user.
+    std::wstring elevatedArgs = L"--apply-update \"" + targetExe + L"\" " + std::to_wstring(GetCurrentProcessId()) + L" 0";
+    SHELLEXECUTEINFOW sei = {sizeof(sei)};
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    sei.lpVerb = L"runas";
+    sei.lpFile = path.c_str();
+    sei.lpParameters = elevatedArgs.c_str();
+    sei.lpDirectory = targetDir.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei)) {
         errOut = L"Không chạy được tiến trình cập nhật bản Portable.";
         return false;
+    }
+    if (sei.hProcess) {
+        if (relaunch) spawnRelauncher(path, sei.hProcess, targetExe);
+        CloseHandle(sei.hProcess);
     }
     return true;
 }
@@ -734,6 +863,9 @@ int handleUpdateCommandLine(LPWSTR) {
         DWORD oldPid = wcstoul(argv[3], nullptr, 10);
         bool relaunch = wcstoul(argv[4], nullptr, 10) != 0;
         rc = applyStagedPortableUpdate(targetExe, oldPid, relaunch);
+    } else if (argc >= 4 && wcscmp(argv[1], L"--relaunch-after") == 0) {
+        HANDLE helper = (HANDLE)(UINT_PTR)_wcstoui64(argv[2], nullptr, 10);
+        rc = relaunchAfterElevatedUpdate(helper, argv[3]);
     } else if (argc >= 3 && wcscmp(argv[1], L"--cleanup-update") == 0) {
         std::wstring stagedPath = argv[2];
         std::wstring backupPath = currentExePath() + L".old";
@@ -862,7 +994,9 @@ void onEvent(WPARAM ev, LPARAM lp) {
         prefs::setString(L"LastPromptedUpdateVersion", rel.version.c_str());
 
         std::wstring head = L"HKey " + rel.version + L" đã sẵn sàng";
-        std::wstring body = L"Bạn đang dùng " + cur + L". HKey đã tải về và xác thực toàn vẹn SHA-256 cho bản mới.";
+        std::wstring body = L"Bạn đang dùng " + cur + (rel.signedManifest
+            ? L". HKey đã tải về bản mới và kiểm chữ ký Ed25519 cùng mã SHA-256 của nó."
+            : L". HKey đã tải về và xác thực toàn vẹn SHA-256 cho bản mới.");
         if (!rel.notes.empty()) body += L"\n\n" + rel.notes;
         body += L"\n\nCập nhật ngay để tự thay thế và khởi động lại HKey, hoặc để đến khi thoát app.";
 
@@ -889,7 +1023,8 @@ void onEvent(WPARAM ev, LPARAM lp) {
         std::wstring head = L"HKey " + rel.version + L" đã có";
         std::wstring body = L"Bạn đang dùng " + cur + L".";
         if (!rel.notes.empty()) body += L"\n\n" + rel.notes;
-        body += L"\n\nHKey sẽ tải về, xác thực SHA-256, cài đặt và tự mở lại.";
+        body += *UPDATE_PUBKEY ? L"\n\nHKey sẽ tải về, kiểm chữ ký Ed25519 và SHA-256, cài đặt và tự mở lại."
+                               : L"\n\nHKey sẽ tải về, xác thực SHA-256, cài đặt và tự mở lại.";
 
         TASKDIALOG_BUTTON btns[] = {{IDYES, L"Cập nhật"}, {IDNO, L"Để sau"}};
         TASKDIALOGCONFIG cfg = {sizeof(cfg)}; cfg.hInstance = GetModuleHandleW(nullptr);

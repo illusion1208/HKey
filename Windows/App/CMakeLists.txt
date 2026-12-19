@@ -44,7 +44,30 @@ endif()
 set_target_properties(hkey PROPERTIES OUTPUT_NAME HKey)
 target_include_directories(hkey PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(hkey PRIVATE UNICODE _UNICODE)
-target_link_libraries(hkey PRIVATE vikey_engine user32 shell32 gdi32 advapi32 imm32 psapi ole32 oleaut32 comctl32 comdlg32 gdiplus winhttp winmm d2d1 dwrite dwmapi normaliz wintrust bcrypt)
+# H7: the Ed25519 public key the updater requires on update.txt. Commit it as update_pubkey.txt (64 hex
+# characters) or pass -DHKEY_UPDATE_PUBKEY=<hex>. With no key, updates are checked by SHA-256 only.
+set(HKEY_UPDATE_PUBKEY "" CACHE STRING "Ed25519 public key (64 hex) for signed updates; empty = Windows/App/update_pubkey.txt")
+set(_hkey_pubkey "${HKEY_UPDATE_PUBKEY}")
+if(_hkey_pubkey STREQUAL "" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/update_pubkey.txt")
+  file(READ "${CMAKE_CURRENT_SOURCE_DIR}/update_pubkey.txt" _hkey_pubkey)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/update_pubkey.txt")
+endif()
+string(STRIP "${_hkey_pubkey}" _hkey_pubkey)
+if(NOT _hkey_pubkey STREQUAL "")
+  if(NOT _hkey_pubkey MATCHES "^[0-9a-fA-F]+$")
+    message(FATAL_ERROR "Update public key must be 64 hex characters")
+  endif()
+  string(LENGTH "${_hkey_pubkey}" _hkey_pubkey_len)
+  if(NOT _hkey_pubkey_len EQUAL 64)
+    message(FATAL_ERROR "Update public key must be 64 hex characters")
+  endif()
+  target_compile_definitions(hkey PRIVATE HKEY_UPDATE_PUBKEY="${_hkey_pubkey}")
+  message(STATUS "HKey updater: signed updates required (Ed25519)")
+else()
+  message(STATUS "HKey updater: no update_pubkey.txt, SHA-256 checks only")
+endif()
+
+target_link_libraries(hkey PRIVATE hkey_update_manifest vikey_engine user32 shell32 gdi32 advapi32 imm32 psapi ole32 oleaut32 comctl32 comdlg32 gdiplus winhttp winmm d2d1 dwrite dwmapi normaliz wintrust bcrypt)
 
 # Alias vikey target to hkey for compatibility
 add_custom_target(vikey DEPENDS hkey)
@@ -57,6 +80,14 @@ endif()
 target_include_directories(hkey_livetest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(hkey_livetest PRIVATE vikey_engine user32 advapi32 shell32)
 target_compile_definitions(hkey_livetest PRIVATE UNICODE _UNICODE)
+
+# Key timing probe for the terminal delay: prints Backspace -> first new character gaps (run by hand on Windows).
+add_executable(hkey_keytiming ../Tests/keytiming.cpp)
+if(NOT MSVC)
+  target_link_options(hkey_keytiming PRIVATE -static -static-libgcc -static-libstdc++ -municode)
+endif()
+target_link_libraries(hkey_keytiming PRIVATE user32 gdi32)
+target_compile_definitions(hkey_keytiming PRIVATE UNICODE _UNICODE)
 
 # Macro test runner
 add_executable(macro_test ../Tests/macro_test.cpp Macro.cpp Prefs.cpp)

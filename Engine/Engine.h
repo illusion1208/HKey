@@ -8,6 +8,8 @@
 
 // Modified for HKey by nghoang1288, 2026-11-01 - 2026-12-07:
 //   - Declare vRotationalTone and resetTypingSession().
+// Modified for HKey, 2026-12-19:
+//   - Declare vTeencode and vKeyGetCurrentWordScreen().
 //
 
 #ifndef Engine_h
@@ -103,6 +105,9 @@ extern int vOtherLanguage;
  * 0: No; 1: Yes
  */
 extern int vAutoSwitchByTyping;
+
+/** Teencode spelling (D53 from Vikey): z/dz for d, open "ie"/"oy", k after i/ư. Off (0) by default in HKey. Defined in Engine.cpp. */
+extern int vTeencode;
 
 /**
  * Set by the engine when a keystroke should switch the language:
@@ -209,6 +214,9 @@ void vKeyHandleEvent(const vKeyEvent& event,
 void startNewSession();
 void resetTypingSession();
 int vKeyCurrentWordLength();
+/** The word being typed as it is on screen, for gõ tắt (HKey): writes its characters to `out` and the number of
+ *  keys the engine holds for it to `keyCount`. Returns its length (0: no word), or -1 when it can't be read. */
+int vKeyGetCurrentWordScreen(Uint16* out, int maxChars, int* keyCount);
 bool vKeyGetCurrentWordForAutoCorrect(char* rawLetters, int maxLetters, int* capsCount, bool* firstCap,
                                       Uint16* screenChars, int maxScreenChars, int* screenLen);
 

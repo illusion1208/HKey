@@ -1,6 +1,6 @@
 # Engine rules, each pinned to the decision in DECISIONS.md that created it.
 # Tests run with Vikey's app defaults (spell check on, restore-if-invalid on, modern tone placement).
-# rule	start(1=VN,0=EN)	keys ('<'=Backspace, '|'=Enter)	expected text	final lang	why
+# rule	start(1=VN,0=EN; 1t/0t = with teencode spelling on, D53)	keys ('<'=Backspace, '|'=Enter)	expected text	final lang	why
 D5.1	1	err	err	0	doubled tone key in VN mode switches to English (both letters stay: err is a word, D19)
 D5.1	1	boss 	boss 	0	doubled tone key keeps both letters
 D5.1	1	the issue is sorry error 	the issue is sorry error 	0	doubled-letter English words come out whole
@@ -132,3 +132,15 @@ H8	1	huowng<<<w	huw	1	typing w after hương<<< cleanly undoes ư to uw (not hư
 H8	1	sw<oftware 	software 	0	deleting a lone-w ư keeps the key typed before it (not oftware)
 H8	1	tw<rust 	trust 	0	deleting tư back to t keeps t in the key states (not rust)
 H8	1	b[<ird 	bird 	0	deleting a lone-[ ơ keeps the key typed before it (not ird)
+D53	1t	lamf zaayj 	làm zậy 	1	teencode on: z for d, a known teencode word
+D53	1t	mai thi goyf 	mai thi gòy 	1	teencode: open "oy" with huyền
+D53	1t	thiks banj 	thík bạn 	1	teencode: k after i
+D53	1t	zui zer 	zui zẻ 	1	teencode: z words
+D53	1t	zero 	zero 	0	not a teencode word: an English word stays English ("zẻo" is not in the dictionary)
+D53	1t	the zoo 	the zoo 	0	a tie in English context stays English
+D53	1t	ddi zoo ddaay 	đi zô đây 	1	the same tie in Vietnamese context is teencode
+D53	1t	look 	look 	0	k only after i or ư: look never becomes lôk
+D53	1t	oxy 	oxy 	0	oy only with huyền: oxy stays
+D53	1t	bies 	bíe 	1	teencode: open "ie" takes the tone on the i, as in Vikey (HKey's fixed iê rule would put it on the e)
+D53	1	zui zer 	zui zer 	1	teencode off (HKey default): z words stay as typed
+D53	1	thiks banj 	thiks bạn 	1	teencode off: k after i stays as typed

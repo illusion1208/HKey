@@ -1,12 +1,17 @@
 // Per-website memory: the host of the active tab of the browser in front, read through UI Automation.
 // Modified for HKey by nghoang1288, 2026-11-01 - 2026-12-07:
 //   - Declare HKey browser host and password-field polling API.
+// Modified for HKey, 2026-12-19:
+//   - Declare browserExeNames().
 #pragma once
 #include <windows.h>
 #include <string>
+#include <vector>
 
 namespace hkey { namespace site {
 bool isBrowser(const std::wstring& exe);
+/// The browsers' exe names (lowercase), for the per-app language memory to leave them to the per-site one.
+std::vector<std::string> browserExeNames();
 void setNotificationWindow(HWND hwnd, UINT msg);
 /// Reads the address bar of the foreground browser; empty when not a browser or no URL.
 std::wstring currentHost();

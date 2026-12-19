@@ -1,6 +1,8 @@
 // Settings in HKCU\Software\HKey
 // Modified for HKey by nghoang1288, 2026-11-01 - 2026-12-07:
 //   - Declare Blacklist, Terminal delay, AutoCap, and migration preference helpers.
+// Modified for HKey, 2026-12-19:
+//   - Declare defaultBlacklist() and migrateBlacklistDefaults().
 #pragma once
 #include <windows.h>
 #include <string>
@@ -29,6 +31,9 @@ bool isBlacklistEnabled();
 void setBlacklistEnabled(bool on);
 std::vector<std::wstring> getBlacklist();
 void setBlacklist(const std::vector<std::wstring>& list);
+std::vector<std::wstring> defaultBlacklist();   // games, graphics apps and remote desktop clients
+/// Once per new default (BlacklistDefaultsVersion): adds the remote desktop clients to a saved list.
+void migrateBlacklistDefaults();
 bool isAppBlacklisted(const std::wstring& exeName);
 
 /// Terminal & Electron key delay

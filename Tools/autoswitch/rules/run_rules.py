@@ -15,6 +15,6 @@ for r, (text, lang) in zip(rows, res):
     want = r[3].replace('|', '\n')
     if text != want or lang != r[4]:
         fail += 1
-        print(f"FAIL {r[0]}: {r[5]}\n     keys {r[2]!r} (start {'VN' if r[1]=='1' else 'EN'})\n     got  {text!r} lang {'VN' if lang=='1' else 'EN'}\n     want {want!r} lang {'VN' if r[4]=='1' else 'EN'}")
+        print(f"FAIL {r[0]}: {r[5]}\n     keys {r[2]!r} (start {'VN' if r[1].startswith('1') else 'EN'}{', teencode' if 't' in r[1] else ''})\n     got  {text!r} lang {'VN' if lang=='1' else 'EN'}\n     want {want!r} lang {'VN' if r[4]=='1' else 'EN'}")
 print(f"rules: {len(rows) - fail}/{len(rows)} pass")
 sys.exit(1 if fail else 0)
