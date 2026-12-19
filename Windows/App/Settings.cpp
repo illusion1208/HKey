@@ -178,7 +178,10 @@ static void setToggle(HWND h, bool on) { SetWindowLongPtrW(h, GWLP_USERDATA, on)
 
 // Segmented control with two segments; GWLP_USERDATA = selected index; BN_CLICKED on change.
 static LRESULT CALLBACK segProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    static const wchar_t* labels[2] = {L"Tiếng Việt", L"English"};
+    static const wchar_t* langLabels[2] = {L"Tiếng Việt", L"English"};
+    static const wchar_t* tabLabels[2] = {L"Cơ bản", L"Nâng cao"};
+    bool isTab = (GetDlgCtrlID(h) == 201); // C_TAB
+    const wchar_t* const* labels = isTab ? tabLabels : langLabels;
     switch (m) {
     case WM_PAINT: {
         PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); RECT rc; GetClientRect(h, &rc);
@@ -187,9 +190,13 @@ static LRESULT CALLBACK segProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Graphics g(mem); g.SetSmoothingMode(SmoothingModeAntiAlias);
         roundRect(g, RectF(0.5f, 0.5f, (float)rc.right - 1, (float)rc.bottom - 1), 8, gp(TOGGLE_OFF), Color(0, 0, 0, 0));
         int sel = (int)GetWindowLongPtrW(h, GWLP_USERDATA); float half = rc.right / 2.0f;
-        roundRect(g, RectF(sel * half + 2, 2, half - 4, (float)rc.bottom - 4), 7, gp(ACCENT), Color(0, 0, 0, 0));
-        SelectObject(mem, fBody); SetBkMode(mem, TRANSPARENT);
-        for (int i = 0; i < 2; i++) { RECT r = {(LONG)(i * half), 0, (LONG)((i + 1) * half), rc.bottom}; SetTextColor(mem, i == sel ? RGB(255, 255, 255) : TEXT); DrawTextW(mem, labels[i], -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
+        roundRect(g, RectF(sel * half + 2, 2, half - 4, (float)rc.bottom - 4), 7, isTab ? gp(GROUP) : gp(ACCENT), isTab ? gp(BORDER) : Color(0, 0, 0, 0));
+        SelectObject(mem, isTab ? fBodyBold : fBody); SetBkMode(mem, TRANSPARENT);
+        for (int i = 0; i < 2; i++) {
+            RECT r = {(LONG)(i * half), 0, (LONG)((i + 1) * half), rc.bottom};
+            SetTextColor(mem, isTab ? (i == sel ? TEXT : SECONDARY) : (i == sel ? RGB(255, 255, 255) : TEXT));
+            DrawTextW(mem, labels[i], -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
         BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY); SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); EndPaint(h, &ps); return 0; }
     case WM_LBUTTONUP: { RECT rc; GetClientRect(h, &rc); int i = GET_X_LPARAM(l) < rc.right / 2 ? 0 : 1;
         if (i != (int)GetWindowLongPtrW(h, GWLP_USERDATA)) { SetWindowLongPtrW(h, GWLP_USERDATA, i); InvalidateRect(h, nullptr, FALSE); SendMessageW(GetParent(h), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(h), BN_CLICKED), (LPARAM)h); }
@@ -324,13 +331,14 @@ static void startRecording(HWND c) { if (Recorder* r = rec(c)) { SetFocus(c); r-
 static void destroyChildren(HWND h) { std::vector<HWND> kids; for (HWND c = GetWindow(h, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) kids.push_back(c); for (HWND c : kids) DestroyWindow(c); }
 
 // ---- main window -----------------------------------------------------------------------------
-enum { C_SEG = 200, C_HOTKEY, C_BEEP, C_AUTO, C_PAUSE, C_SMART, C_SITE, C_MARK, C_SPELL, C_RESTORE, C_MACRO, C_MACROFILE, C_LOGIN, C_UPDATE, C_LOGKEYS, C_EMOJI, C_EMOJIKEY,
+enum { C_SEG = 200, C_TAB = 201, C_HOTKEY, C_BEEP, C_AUTO, C_PAUSE, C_SMART, C_SITE, C_MARK, C_SPELL, C_RESTORE, C_MACRO, C_MACROFILE, C_LOGIN, C_UPDATE, C_LOGKEYS, C_EMOJI, C_EMOJIKEY,
        C_ROTATION, C_BLACKLIST_TOGGLE, C_BLACKLIST_BTN,
        C_AUTOCAP, C_AUTOCORRECT, C_TERMDELAY_TOGGLE, C_TERMDELAY_MS, C_FEEDBACK, C_TEENCODE, C_PWBYPASS,
        BL_LIST = 280, BL_ADD_RUNNING, BL_ADD_FILE, BL_REMOVE, BL_RESET, BL_CLOSE,
        L_REFRESH = 300, L_OPEN, L_CLEAR, A_LINK = 400, O_BACK = 500, O_NEXT, O_REC, O_BEEP, O_EMOJI, O_EMOJIKEY, O_EDIT = 520 };
 static void showBlacklistDialog(HWND parent);
 static const UINT WM_REBUILD = WM_APP + 20;
+static int _activeTab = 0;
 static HWND _win, _seg, _hint, _logWin, _logList, _logSummary, _logGrid, _aboutWin, _onbWin, _ackWin, _tooltip;
 static std::map<int, HWND> _ctl;
 struct Group { int top, bottom; }; static std::vector<Group> _groups; static std::vector<std::pair<int, std::wstring>> _titles;   // y, title
@@ -348,8 +356,8 @@ static void endGroup() { _groups.push_back({_groupTop, _y}); _y += GAP; }
 static void rowLabel(const wchar_t* label, const wchar_t* tip) {
     if (_y != _groupTop) _seps.push_back(_y);
     int ly = _y + (ROW - 20) / 2;
-    child(L"STATIC", label, SS_LEFT | SS_NOPREFIX, MARGIN + 16, ly, 300, 20, 0, fBody);
     HDC dc = GetDC(_win); int lw = textWidth(dc, fBody, label); ReleaseDC(_win, dc);
+    child(L"STATIC", label, SS_LEFT | SS_NOPREFIX, MARGIN + 16, ly, std::min(lw + 4, 240), 20, 0, fBody);
     if (tip) { HWND t = child(L"VikeyTip", tip, 0, MARGIN + 16 + lw + 6, ly + 2, 16, 16, 0); addTip(t, tip); }
 }
 static HWND row(const wchar_t* label, const wchar_t* tip, const wchar_t* cls, int id, int cw, int ch, DWORD style = 0) {
@@ -358,6 +366,17 @@ static HWND row(const wchar_t* label, const wchar_t* tip, const wchar_t* cls, in
     _ctl[id] = c; _y += ROW; return c;
 }
 static HWND toggleRow(const wchar_t* label, const wchar_t* tip, int id, bool on) { HWND c = row(label, tip, L"VikeyToggle", id, 40, 23); setToggle(c, on); return c; }
+static void toggleWithButtonRow(const wchar_t* label, const wchar_t* tip, int toggleId, bool on, int btnId, const wchar_t* btnText, int btnW) {
+    rowLabel(label, tip);
+    int tx = W - MARGIN - 16 - 40;
+    HWND tog = child(L"VikeyToggle", L"", 0, tx, _y + (ROW - 23) / 2, 40, 23, toggleId, fBody);
+    setToggle(tog, on);
+    _ctl[toggleId] = tog;
+    HWND btn = child(L"VikeyButton", btnText, WS_TABSTOP, tx - 10 - btnW, _y + (ROW - 26) / 2, btnW, 26, btnId, fBody);
+    setBg(btn, GROUP);
+    _ctl[btnId] = btn;
+    _y += ROW;
+}
 static HWND recorderRow(const wchar_t* label, const wchar_t* tip, const wchar_t* pref, bool modsOnly, int value, int id) {
     rowLabel(label, tip);
     HWND c = makeRecorder(_win, pref, modsOnly, value, W - MARGIN - 16 - 134, _y + (ROW - 28) / 2, 134, 28, id, GROUP);
@@ -365,12 +384,13 @@ static HWND recorderRow(const wchar_t* label, const wchar_t* tip, const wchar_t*
 }
 
 static void refreshEnabled() {
-    EnableWindow(_ctl[C_PAUSE], toggleOn(_ctl[C_AUTO]));
-    EnableWindow(_ctl[C_SITE], toggleOn(_ctl[C_SMART]));
-    EnableWindow(_ctl[C_RESTORE], toggleOn(_ctl[C_SPELL]));
-    EnableWindow(_ctl[C_MACROFILE], toggleOn(_ctl[C_MACRO]));
-    EnableWindow(_ctl[C_BLACKLIST_BTN], toggleOn(_ctl[C_BLACKLIST_TOGGLE]));
-    EnableWindow(_ctl[C_TERMDELAY_MS], toggleOn(_ctl[C_TERMDELAY_TOGGLE]));
+    auto has = [](int id) -> HWND { auto it = _ctl.find(id); return it != _ctl.end() ? it->second : nullptr; };
+    if (HWND c = has(C_PAUSE)) EnableWindow(c, prefs::getInt(L"AutoSwitchByTyping", 1) != 0);
+    if (HWND c = has(C_SITE)) { HWND p = has(C_SMART); EnableWindow(c, p ? toggleOn(p) : (prefs::getInt(L"UseSmartSwitchKey", 1) != 0)); }
+    if (HWND c = has(C_RESTORE)) EnableWindow(c, prefs::getInt(L"Spelling", 1) != 0);
+    if (HWND c = has(C_MACROFILE)) { HWND p = has(C_MACRO); EnableWindow(c, p ? toggleOn(p) : (prefs::getInt(L"UseMacro", 1) != 0)); }
+    if (HWND c = has(C_BLACKLIST_BTN)) { HWND p = has(C_BLACKLIST_TOGGLE); EnableWindow(c, p ? toggleOn(p) : prefs::isBlacklistEnabled()); }
+    if (HWND c = has(C_TERMDELAY_MS)) { HWND p = has(C_TERMDELAY_TOGGLE); EnableWindow(c, p ? toggleOn(p) : (prefs::getTerminalDelayEnabled() != 0)); }
 }
 static void setHint() { if (_hint) SetWindowTextW(_hint, (L"Bấm " + hotkeyDisplay(currentHotkey()) + L" để chuyển").c_str()); }
 
@@ -396,73 +416,79 @@ static void buildMain() {
     // header
     _hint = child(L"STATIC", L"", SS_LEFT, MARGIN + 56, 43, 220, 18, 0, fSmall); setHint();   // under the wordmark's descender (the y was cut)
     _seg = child(L"VikeySegmented", L"", 0, W - MARGIN - 164, 22, 164, 30, C_SEG); languageChanged(core::language());
-    _y = 70;
+    HWND tab = child(L"VikeySegmented", L"", 0, MARGIN, 70, W - 2 * MARGIN, 28, C_TAB);
+    SetWindowLongPtrW(tab, GWLP_USERDATA, _activeTab ? 1 : 0);
+    _y = 110;
     int hk = currentHotkey();
-    beginGroup(nullptr);
-    recorderRow(L"Phím chuyển Anh/Việt", L"Bấm tổ hợp phím này để chuyển giữa tiếng Việt và tiếng Anh. Bấm vào ô để đặt phím khác.", L"SwitchKeyStatus", true, hk, C_HOTKEY);
-    toggleRow(L"Âm báo khi chuyển", L"Phát một âm ngắn mỗi lần bạn bấm phím chuyển Anh/Việt: lên giọng khi sang tiếng Việt, xuống giọng khi sang tiếng Anh.", C_BEEP, HAS_BEEP(hk) != 0);
-    endGroup();
-    beginGroup(L"Tự chuyển");
-    toggleRow(L"Tự chuyển Anh/Việt", L"Gõ một từ tiếng Anh khi đang ở tiếng Việt (hoặc ngược lại), HKey tự sửa từ đó và chuyển chế độ. Bấm Xoá ngay sau đó để hoàn tác.", C_AUTO, prefs::getInt(L"AutoSwitchByTyping", 1) != 0);
-    toggleRow(L"Tạm dừng 5 giây", L"Khi bạn tự bấm chuyển Anh/Việt, HKey không tự chuyển trong 5 giây, để giữ đúng lựa chọn của bạn.", C_PAUSE, prefs::getInt(L"PauseAutoAfterManual", 1) != 0);
-    toggleRow(L"Nhớ theo ứng dụng", L"HKey nhớ bạn dùng tiếng Anh hay tiếng Việt ở mỗi ứng dụng và tự chuyển lại khi bạn quay về ứng dụng đó.", C_SMART, prefs::getInt(L"UseSmartSwitchKey", 1) != 0);
-    toggleRow(L"Nhớ theo trang web", L"Trong Chrome, Edge, Cốc Cốc, Brave, Vivaldi, Opera, Firefox: nhớ tiếng Anh hay tiếng Việt cho từng trang web. Chỉ đọc địa chỉ tab đang mở, ngay trên máy bạn.", C_SITE, prefs::getInt(L"SmartSwitchPerSite", 1) != 0);
-    endGroup();
-    beginGroup(L"Gõ tiếng Việt");
-    HWND mark = row(L"Đặt dấu", L"Vị trí dấu thanh với oa, oe, uy: kiểu mới (hoà, thuý) hoặc kiểu cũ (hòa, thúy).", L"COMBOBOX", C_MARK, 130, 200, CBS_DROPDOWNLIST | WS_TABSTOP);
-    SendMessageW(mark, CB_ADDSTRING, 0, (LPARAM)L"hoà, thuý"); SendMessageW(mark, CB_ADDSTRING, 0, (LPARAM)L"hòa, thúy"); SendMessageW(mark, CB_SETCURSEL, prefs::getInt(L"ModernOrthography", 1) ? 0 : 1, 0);
-    SetWindowPos(mark, nullptr, W - MARGIN - 16 - 130, _y - ROW + 4, 130, 200, SWP_NOZORDER);
-    toggleRow(L"Bỏ dấu xoay vòng", L"Cho phép đổi dấu thanh tức thì khi gõ phím dấu khác (s, f, r, x, j) mà không cần xóa đi gõ lại.", C_ROTATION, prefs::getInt(L"RotationalTone", 1) != 0);
-    toggleRow(L"Tự động viết hoa đầu câu", L"Tự động viết hoa chữ cái đầu tiên sau dấu chấm (.), hỏi (?), than (!) hoặc khi xuống dòng.", C_AUTOCAP, prefs::getAutoCapitalize() != 0);
-    toggleRow(L"Kiểm tra chính tả", L"Chỉ bỏ dấu khi từ đang gõ đúng quy tắc chính tả tiếng Việt.", C_SPELL, prefs::getInt(L"Spelling", 1) != 0);
-    toggleRow(L"Trả lại phím khi sai", L"Khi gõ xong một từ sai chính tả tiếng Việt, HKey trả lại đúng các phím bạn đã gõ.", C_RESTORE, prefs::getInt(L"RestoreIfInvalidWord", 1) != 0);
-    toggleRow(L"Tự sửa lỗi gõ", L"Tự sửa từ gõ nhầm hoặc đảo phím khi bấm dấu cách (vd: cso → có, teh → the). Bấm Xoá ngay sau đó để hoàn tác.", C_AUTOCORRECT, prefs::getInt(L"AutoCorrect", 1) != 0);
-    toggleRow(L"Chính tả teencode", L"Giữ kiểu viết chat như zui zẻ, zậy, gòy, thík (chỉ các từ có trong từ điển teencode) thay vì trả lại phím đã gõ. \"zero\", \"look\" vẫn là tiếng Anh.", C_TEENCODE, prefs::getInt(L"Teencode", 0) != 0);
-    toggleRow(L"Bỏ qua ô mật khẩu", L"Trong ô mật khẩu, HKey không bỏ dấu, không gõ tắt, không tự sửa: phím bạn gõ đi nguyên văn. Phím chuyển Anh/Việt vẫn dùng được.", C_PWBYPASS, prefs::getInt(L"PasswordFieldBypass", 1) != 0);
-    endGroup();
-    beginGroup(L"Gõ tắt");
-    toggleRow(L"Bật gõ tắt", L"Tự động thay thế từ viết tắt bằng từ đầy đủ khi gõ phím cách hoặc dấu câu (macro.txt).", C_MACRO, prefs::getInt(L"UseMacro", 1) != 0);
-    HWND btnMacro = row(L"Bảng từ gõ tắt", L"Mở file danh sách gõ tắt (macro.txt) để xem hoặc chỉnh sửa.", L"VikeyButton", C_MACROFILE, 100, 26, WS_TABSTOP);
-    SetWindowTextW(btnMacro, L"Mở file…"); setBg(btnMacro, GROUP);
-    endGroup();
-    beginGroup(L"Chế độ Game & Blacklist");
-    toggleRow(L"Bật loại trừ ứng dụng", L"Tự động giữ tiếng Anh khi dùng ứng dụng đồ họa (Photoshop, AutoCAD...), game, hoặc điều khiển máy từ xa (Remote Desktop, AnyDesk, TeamViewer...).", C_BLACKLIST_TOGGLE, prefs::isBlacklistEnabled());
-    HWND btnBlacklist = row(L"Danh sách loại trừ", L"Quản lý danh sách các ứng dụng và game tự động chuyển sang tiếng Anh.", L"VikeyButton", C_BLACKLIST_BTN, 130, 26, WS_TABSTOP);
-    SetWindowTextW(btnBlacklist, L"Quản lý danh sách…"); setBg(btnBlacklist, GROUP);
-    endGroup();
-    beginGroup(L"Terminal & Lập trình (Chống nuốt chữ)");
-    toggleRow(L"Chống nuốt chữ Terminal", L"Bật cơ chế chống nuốt chữ khi gõ trong VS Code, Cursor, Windows Terminal (Claude Code).", C_TERMDELAY_TOGGLE, prefs::getTerminalDelayEnabled() != 0);
-    HWND delayCombo = row(L"Độ trễ phím Terminal", L"Khoảng nghỉ (ms) giữa lệnh xóa và chèn ký tự để Terminal xử lý kịp thời.", L"COMBOBOX", C_TERMDELAY_MS, 140, 200, CBS_DROPDOWNLIST | WS_TABSTOP);
-    SendMessageW(delayCombo, CB_ADDSTRING, 0, (LPARAM)L"10 ms (Nhanh)");
-    SendMessageW(delayCombo, CB_ADDSTRING, 0, (LPARAM)L"15 ms (Khuyên dùng)");
-    SendMessageW(delayCombo, CB_ADDSTRING, 0, (LPARAM)L"20 ms (Rất ổn định)");
-    SendMessageW(delayCombo, CB_ADDSTRING, 0, (LPARAM)L"25 ms (Chậm)");
-    {
-        int curDelay = prefs::getTerminalDelayMs();
-        int sel = 1;
-        if (curDelay <= 10) sel = 0;
-        else if (curDelay <= 15) sel = 1;
-        else if (curDelay <= 20) sel = 2;
-        else sel = 3;
-        SendMessageW(delayCombo, CB_SETCURSEL, sel, 0);
+    HWND emojiRec = nullptr;
+    int emojiKey = prefs::getInt(L"EmojiHotkey", 0);
+    if (_activeTab == 0) {
+        beginGroup(nullptr);
+        recorderRow(L"Phím chuyển Anh/Việt", L"Bấm tổ hợp phím này để chuyển giữa tiếng Việt và tiếng Anh. Bấm vào ô để đặt phím khác.", L"SwitchKeyStatus", true, hk, C_HOTKEY);
+        toggleRow(L"Âm báo khi chuyển", L"Phát một âm ngắn mỗi lần bạn bấm phím chuyển Anh/Việt: lên giọng khi sang tiếng Việt, xuống giọng khi sang tiếng Anh.", C_BEEP, HAS_BEEP(hk) != 0);
+        endGroup();
+        beginGroup(L"Tự chuyển");
+        toggleRow(L"Tự chuyển Anh/Việt", L"Gõ một từ tiếng Anh khi đang ở tiếng Việt (hoặc ngược lại), HKey tự sửa từ đó và chuyển chế độ. Bấm Xoá ngay sau đó để hoàn tác.", C_AUTO, prefs::getInt(L"AutoSwitchByTyping", 1) != 0);
+        toggleRow(L"Nhớ theo ứng dụng", L"HKey nhớ bạn dùng tiếng Anh hay tiếng Việt ở mỗi ứng dụng và tự chuyển lại khi bạn quay về ứng dụng đó.", C_SMART, prefs::getInt(L"UseSmartSwitchKey", 1) != 0);
+        toggleRow(L"Nhớ theo trang web", L"Trong Chrome, Edge, Cốc Cốc, Brave, Vivaldi, Opera, Firefox: nhớ tiếng Anh hay tiếng Việt cho từng trang web. Chỉ đọc địa chỉ tab đang mở, ngay trên máy bạn.", C_SITE, prefs::getInt(L"SmartSwitchPerSite", 1) != 0);
+        endGroup();
+        beginGroup(L"Gõ tiếng Việt");
+        HWND mark = row(L"Đặt dấu", L"Vị trí dấu thanh với oa, oe, uy: kiểu mới (hoà, thuý) hoặc kiểu cũ (hòa, thúy).", L"COMBOBOX", C_MARK, 130, 200, CBS_DROPDOWNLIST | WS_TABSTOP);
+        SendMessageW(mark, CB_ADDSTRING, 0, (LPARAM)L"hoà, thuý"); SendMessageW(mark, CB_ADDSTRING, 0, (LPARAM)L"hòa, thúy"); SendMessageW(mark, CB_SETCURSEL, prefs::getInt(L"ModernOrthography", 1) ? 0 : 1, 0);
+        SetWindowPos(mark, nullptr, W - MARGIN - 16 - 130, _y - ROW + 4, 130, 200, SWP_NOZORDER);
+        toggleRow(L"Kiểm tra chính tả", L"Chỉ bỏ dấu khi từ đang gõ đúng quy tắc chính tả tiếng Việt.", C_SPELL, prefs::getInt(L"Spelling", 1) != 0);
+        toggleRow(L"Tự sửa lỗi gõ", L"Tự sửa từ gõ nhầm hoặc đảo phím khi bấm dấu cách (vd: cso → có, teh → the). Bấm Xoá ngay sau đó để hoàn tác.", C_AUTOCORRECT, prefs::getInt(L"AutoCorrect", 1) != 0);
+        toggleRow(L"Tự động viết hoa đầu câu", L"Tự động viết hoa chữ cái đầu tiên sau dấu chấm (.), hỏi (?), than (!) hoặc khi xuống dòng.", C_AUTOCAP, prefs::getAutoCapitalize() != 0);
+        endGroup();
+        beginGroup(L"Gõ tắt & Hệ thống");
+        toggleWithButtonRow(L"Gõ tắt", L"Tự động thay thế từ viết tắt bằng từ đầy đủ khi gõ phím cách hoặc dấu câu (macro.txt).", C_MACRO, prefs::getInt(L"UseMacro", 1) != 0, C_MACROFILE, L"Mở file…", 88);
+        toggleRow(L"Mở HKey khi đăng nhập", L"Tự mở HKey mỗi khi bạn đăng nhập vào Windows.", C_LOGIN, prefs::launchAtLogin());
+        toggleRow(L"Tự động cập nhật", L"Mỗi ngày HKey kiểm tra bản mới trên GitHub, tự tải về và thông báo cập nhật ngay hoặc khi thoát.", C_UPDATE, prefs::getInt(L"AutoUpdate", 1) != 0);
+        endGroup();
+    } else {
+        beginGroup(L"Gõ tiếng Việt & Bảo mật");
+        toggleRow(L"Tạm dừng tự chuyển 5 giây", L"Khi bạn tự bấm chuyển Anh/Việt, HKey không tự chuyển trong 5 giây, để giữ đúng lựa chọn của bạn.", C_PAUSE, prefs::getInt(L"PauseAutoAfterManual", 1) != 0);
+        toggleRow(L"Bỏ dấu xoay vòng", L"Cho phép đổi dấu thanh tức thì khi gõ phím dấu khác (s, f, r, x, j) mà không cần xóa đi gõ lại.", C_ROTATION, prefs::getInt(L"RotationalTone", 1) != 0);
+        toggleRow(L"Trả lại phím khi sai", L"Khi gõ xong một từ sai chính tả tiếng Việt, HKey trả lại đúng các phím bạn đã gõ.", C_RESTORE, prefs::getInt(L"RestoreIfInvalidWord", 1) != 0);
+        toggleRow(L"Chính tả teencode", L"Giữ kiểu viết chat như zui zẻ, zậy, gòy, thík (chỉ các từ có trong từ điển teencode) thay vì trả lại phím đã gõ. \"zero\", \"look\" vẫn là tiếng Anh.", C_TEENCODE, prefs::getInt(L"Teencode", 0) != 0);
+        toggleRow(L"Bỏ qua ô mật khẩu", L"Trong ô mật khẩu, HKey không bỏ dấu, không gõ tắt, không tự sửa: phím bạn gõ đi nguyên văn. Phím chuyển Anh/Việt vẫn dùng được.", C_PWBYPASS, prefs::getInt(L"PasswordFieldBypass", 1) != 0);
+        endGroup();
+        beginGroup(L"Ứng dụng & Terminal");
+        toggleWithButtonRow(L"Loại trừ ứng dụng", L"Tự động giữ tiếng Anh khi dùng ứng dụng đồ họa (Photoshop, AutoCAD...), game, hoặc điều khiển máy từ xa (Remote Desktop, AnyDesk, TeamViewer...).", C_BLACKLIST_TOGGLE, prefs::isBlacklistEnabled(), C_BLACKLIST_BTN, L"Quản lý…", 92);
+        bool termDelayOn = prefs::getTerminalDelayEnabled() != 0;
+        toggleRow(L"Chống nuốt chữ Terminal", L"Bật cơ chế chống nuốt chữ khi gõ trong VS Code, Cursor, Windows Terminal (Claude Code).", C_TERMDELAY_TOGGLE, termDelayOn);
+        if (termDelayOn) {
+            HWND delayCombo = row(L"Độ trễ phím Terminal", L"Khoảng nghỉ (ms) giữa lệnh xóa và chèn ký tự để Terminal xử lý kịp thời.", L"COMBOBOX", C_TERMDELAY_MS, 140, 200, CBS_DROPDOWNLIST | WS_TABSTOP);
+            SendMessageW(delayCombo, CB_ADDSTRING, 0, (LPARAM)L"10 ms (Nhanh)");
+            SendMessageW(delayCombo, CB_ADDSTRING, 0, (LPARAM)L"15 ms (Khuyên dùng)");
+            SendMessageW(delayCombo, CB_ADDSTRING, 0, (LPARAM)L"20 ms (Rất ổn định)");
+            SendMessageW(delayCombo, CB_ADDSTRING, 0, (LPARAM)L"25 ms (Chậm)");
+            int curDelay = prefs::getTerminalDelayMs();
+            int sel = curDelay <= 10 ? 0 : (curDelay <= 15 ? 1 : (curDelay <= 20 ? 2 : 3));
+            SendMessageW(delayCombo, CB_SETCURSEL, sel, 0);
+            SetWindowPos(delayCombo, nullptr, W - MARGIN - 16 - 140, _y - ROW + 4, 140, 200, SWP_NOZORDER);
+        }
+        endGroup();
+        beginGroup(L"Tiện ích & Hỗ trợ");
+        bool emojiOn = prefs::getInt(L"EmojiPicker", 0) != 0;
+        toggleRow(L"Bảng emoji", L"Bấm phím tắt để mở bảng emoji ở giữa màn hình. Tìm bằng tiếng Việt hoặc tiếng Anh, gõ Telex vẫn tìm được: \"ngựa\", \"horse\" đều ra 🐴. Enter để chèn, Esc để đóng.", C_EMOJI, emojiOn);
+        if (emojiOn) emojiRec = recorderRow(L"Phím mở bảng emoji", L"Một phím kèm Ctrl, Alt hoặc Win, ví dụ Ctrl+Alt+E. Bấm vào ô để đặt phím khác.", L"EmojiHotkey", false, emojiKey, C_EMOJIKEY);
+        HWND btnFeedback = row(L"Góp ý & Báo lỗi", L"Gửi ý kiến đóng góp hoặc báo lỗi từ gõ sai để tác giả hoàn thiện HKey.", L"VikeyButton", C_FEEDBACK, 92, 26, WS_TABSTOP);
+        SetWindowTextW(btnFeedback, L"Góp ý…"); setBg(btnFeedback, GROUP);
+        endGroup();
     }
-    SetWindowPos(delayCombo, nullptr, W - MARGIN - 16 - 140, _y - ROW + 4, 140, 200, SWP_NOZORDER);
-    endGroup();
-    beginGroup(nullptr);
-    bool emojiOn = prefs::getInt(L"EmojiPicker", 0) != 0;
-    toggleRow(L"Bảng emoji", L"Bấm phím tắt để mở bảng emoji ở giữa màn hình. Tìm bằng tiếng Việt hoặc tiếng Anh, gõ Telex vẫn tìm được: \"ngựa\", \"horse\" đều ra 🐴. Enter để chèn, Esc để đóng.", C_EMOJI, emojiOn);
-    HWND emojiRec = nullptr; int emojiKey = prefs::getInt(L"EmojiHotkey", 0);
-    if (emojiOn) emojiRec = recorderRow(L"Phím mở bảng emoji", L"Một phím kèm Ctrl, Alt hoặc Win, ví dụ Ctrl+Alt+E. Bấm vào ô để đặt phím khác.", L"EmojiHotkey", false, emojiKey, C_EMOJIKEY);
-    endGroup();
-    beginGroup(nullptr);
-    toggleRow(L"Mở HKey khi đăng nhập", L"Tự mở HKey mỗi khi bạn đăng nhập vào Windows.", C_LOGIN, prefs::launchAtLogin());
-    toggleRow(L"Tự động cập nhật", L"Mỗi ngày HKey kiểm tra bản mới trên GitHub, tự tải về và thông báo cập nhật ngay hoặc khi thoát.", C_UPDATE, prefs::getInt(L"AutoUpdate", 1) != 0);
-    HWND btnFeedback = row(L"Góp ý & Báo lỗi", L"Gửi ý kiến đóng góp hoặc báo lỗi từ gõ sai để tác giả hoàn thiện HKey.", L"VikeyButton", C_FEEDBACK, 100, 26, WS_TABSTOP);
-    SetWindowTextW(btnFeedback, L"Góp ý…"); setBg(btnFeedback, GROUP);
-    endGroup();
     refreshEnabled();
     RECT wr = {0, 0, W, _y}; AdjustWindowRectEx(&wr, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE, 0);
-    SetWindowPos(_win, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    int winW = wr.right - wr.left;
+    int winH = wr.bottom - wr.top;
+    RECT curRect = {}; GetWindowRect(_win, &curRect);
+    int posX = curRect.left, posY = curRect.top;
+    MONITORINFO mi = {sizeof(mi)};
+    if (GetMonitorInfoW(MonitorFromWindow(_win, MONITOR_DEFAULTTONEAREST), &mi)) {
+        if (posY + winH > mi.rcWork.bottom) posY = std::max((int)mi.rcWork.top, (int)mi.rcWork.bottom - winH);
+        if (posX + winW > mi.rcWork.right) posX = std::max((int)mi.rcWork.left, (int)mi.rcWork.right - winW);
+    }
+    SetWindowPos(_win, nullptr, posX, posY, winW, winH, SWP_NOZORDER | SWP_NOACTIVATE);
     RedrawWindow(_win, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);   // a rebuilt combo box kept stale pixels
     if (emojiRec && emojiKey == 0 && GetForegroundWindow() == _win) startRecording(emojiRec);   // first time the feature is turned on here: record right away
 }
@@ -476,8 +502,9 @@ static LRESULT CALLBACK mainProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         auto flag = [&](const wchar_t* pref) { prefs::setInt(pref, toggleOn(c)); core::reloadSettings(); refreshEnabled(); };
         switch (id) {
         case C_SEG: core::setLanguageByUser(GetWindowLongPtrW(_seg, GWLP_USERDATA) == 0 ? 1 : 0); break;
+        case C_TAB: _activeTab = (int)GetWindowLongPtrW(c, GWLP_USERDATA); PostMessageW(_win, WM_REBUILD, 0, 0); break;
         case C_HOTKEY: setHint(); break;
-        case C_BEEP: { int hk = (currentHotkey() & ~0x8000) | (toggleOn(c) ? 0x8000 : 0); prefs::setInt(L"SwitchKeyStatus", hk); if (Recorder* r = rec(_ctl[C_HOTKEY])) r->value = hk; core::reloadSettings(); afterHotkeyChange(); break; }
+        case C_BEEP: { int hk = (currentHotkey() & ~0x8000) | (toggleOn(c) ? 0x8000 : 0); prefs::setInt(L"SwitchKeyStatus", hk); if (_ctl.count(C_HOTKEY)) { if (Recorder* r = rec(_ctl[C_HOTKEY])) r->value = hk; } core::reloadSettings(); afterHotkeyChange(); break; }
         case C_AUTO: flag(L"AutoSwitchByTyping"); break;
         case C_PAUSE: flag(L"PauseAutoAfterManual"); break;
         case C_SMART: flag(L"UseSmartSwitchKey"); break;
@@ -485,7 +512,7 @@ static LRESULT CALLBACK mainProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case C_MARK: if (HIWORD(wp) == CBN_SELCHANGE) { prefs::setInt(L"ModernOrthography", SendMessageW(c, CB_GETCURSEL, 0, 0) == 0 ? 1 : 0); core::reloadSettings(); } break;
         case C_ROTATION: flag(L"RotationalTone"); break;
         case C_AUTOCAP: prefs::setAutoCapitalize(toggleOn(c)); core::reloadSettings(); break;
-        case C_TERMDELAY_TOGGLE: prefs::setTerminalDelayEnabled(toggleOn(c) ? 1 : 0); core::reloadSettings(); refreshEnabled(); break;
+        case C_TERMDELAY_TOGGLE: prefs::setTerminalDelayEnabled(toggleOn(c) ? 1 : 0); core::reloadSettings(); PostMessageW(_win, WM_REBUILD, 0, 0); break;
         case C_TERMDELAY_MS: if (HIWORD(wp) == CBN_SELCHANGE) {
             int sel = (int)SendMessageW(c, CB_GETCURSEL, 0, 0);
             int ms = 15;
@@ -530,6 +557,7 @@ void showSettings(HINSTANCE inst, bool firstRun) {
     if (_win) { bringToFront(_win); return; }
     static bool reg = false;
     if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = mainProc; wc.hInstance = inst; wc.lpszClassName = L"HKeyMain"; wc.hbrBackground = nullptr; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_APP)); RegisterClassW(&wc); reg = true; }
+    _activeTab = 0;
     _win = CreateWindowExW(0, L"HKeyMain", L"Cài đặt HKey", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN, 0, 0, W, 600, nullptr, nullptr, inst, nullptr);
     buildMain();
     centerOnMouseScreen(_win);   // Tony: open in the middle of the screen (Mac 1.0.16/1.0.18)
