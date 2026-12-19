@@ -129,7 +129,8 @@ static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         switch (LOWORD(wp)) {
         case ID_VIET: core::setLanguageByUser(!core::language()); break;
         case ID_AUTOSWITCH: toggle(L"AutoSwitchByTyping", 1); break;
-        case ID_MACROTOGGLE: toggle(L"UseMacro", 1); macro::setEnabled(prefs::getInt(L"UseMacro", 1) != 0); break;
+        // reloadSettings() applies UseMacro on the hook thread, which owns the macro buffer (no reset from here)
+        case ID_MACROTOGGLE: toggle(L"UseMacro", 1); break;
         case ID_SETTINGS: ui::showSettings(GetModuleHandleW(nullptr), false); break;
         case ID_FEEDBACK: ShellExecuteW(nullptr, L"open", L"https://github.com/nghoang1288/HKey/issues/new", nullptr, nullptr, SW_SHOW); break;
         case ID_UPDATE: updater::checkNow(h); break;
@@ -159,6 +160,7 @@ static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == TIMER_SITE) {
             macro::reloadIfModified();
             hkey::site::poll();
+            hkey::core::checkHookHealth();
         }
         return 0;
     case WM_SETTINGCHANGE:

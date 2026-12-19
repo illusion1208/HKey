@@ -93,8 +93,13 @@ static const UINT WM_HOOK_SITE_CHANGED    = WM_APP + 104;
 static const UINT WM_HOOK_RESET_TYPING    = WM_APP + 105;
 static const UINT WM_HOOK_INSERT_TEXT     = WM_APP + 106;
 static const UINT WM_HOOK_RESYNC_MODS     = WM_APP + 107;
+static const UINT WM_HOOK_REINSTALL       = WM_APP + 108;
 
 static HHOOK _kbHook = nullptr, _mouseHook = nullptr;
+// Last time either low-level hook was called (GetTickCount). Windows removes a low-level hook without telling
+// anyone when it once answers too slowly; checkHookHealth() compares this with the system's last input.
+static std::atomic<DWORD> _lastHookEventTick{0};
+static std::atomic<bool> _atomicUipiBlocked{false};
 static HWINEVENTHOOK _focusHook = nullptr, _fgHook = nullptr;
 static vKeyHookState* pData = nullptr;
 static unsigned _flag = 0, _lastFlag = 0;
@@ -141,6 +146,7 @@ static std::wstring _siteHost;
 static bool _cachedIsBrowser = false;
 static bool _cachedIsTerminal = false;
 static bool _cachedIsShellTerminal = false;
+static bool _cachedIsCodeEditor = false;
 static bool _cachedTlKeysAllowed = true;
 static bool _uipiBlocked = false;
 static bool _otherInputLanguage = false;
@@ -522,9 +528,11 @@ static bool queryFrontMostApp() {
     if (isIgnoredSystemUiWindow(nullptr, name.c_str())) return false;
     _frontApp = name;
     _uipiBlocked = uipiBlocked;
+    _atomicUipiBlocked.store(uipiBlocked, std::memory_order_relaxed);
     _cachedIsBrowser = site::isBrowser(_frontApp);
     _cachedIsTerminal = isTerminalOrElectronApp(_frontApp);
     _cachedIsShellTerminal = isShellTerminalApp(_frontApp);
+    _cachedIsCodeEditor = isCodeEditorApp(_frontApp);
     _cachedTlKeysAllowed = computeTlAppAllowed(_frontApp);
     {
         std::lock_guard<std::mutex> lk(_frontAppMutex);
@@ -811,6 +819,7 @@ static void flushBatch() {
         UINT sent = SendInput((UINT)_batch.size(), _batch.data(), sizeof(INPUT));
         if (sent == 0 && GetLastError() == ERROR_ACCESS_DENIED) {
             _uipiBlocked = true;
+            _atomicUipiBlocked.store(true, std::memory_order_relaxed);
         }
         _batch.clear();
     }
@@ -1087,7 +1096,9 @@ static bool TryAutoCorrectAtBreak(bool shift, const Uint32* enSnapKeys = nullptr
     batchDelimiterKey(_rawVkCode, shift, _rawExtended);
     flushBatch();
 
-    _autoFixUndo.active = true;
+    // Enter may have sent the message (chat apps) or added an indent (editors): the Backspace after it must stay a
+    // Backspace, or it would type the raw word into an empty box. RememberAutoFix never arms undo on Enter either.
+    _autoFixUndo.active = !(_keycode == KEY_RETURN || _keycode == KEY_ENTER);
     _autoFixUndo.removeCount = (int)fixed.size() + 1;
     _autoFixUndo.textCount = (std::min)(screenLen, (int)MAX_BUFF);
     for (int i = 0; i < _autoFixUndo.textCount; i++) _autoFixUndo.text[i] = (wchar_t)screenChars[i];
@@ -1186,6 +1197,7 @@ static unsigned modifierBitOf(DWORD vk) {
 
 static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode != HC_ACTION) return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+    _lastHookEventTick.store(GetTickCount(), std::memory_order_relaxed);
     KBDLLHOOKSTRUCT* k = (KBDLLHOOKSTRUCT*)lParam;
     if (k->dwExtraInfo == VIKEY_EVENT_TAG) return CallNextHookEx(_kbHook, nCode, wParam, lParam);
     bool down = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
@@ -1271,6 +1283,12 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
     }
 
     HWND ew = vEmojiWindow.load(std::memory_order_relaxed);
+    if (vEmojiOpen.load(std::memory_order_relaxed) && ew && !IsWindowVisible(ew)) {
+        // The picker is gone without telling us: never keep swallowing every key of the system
+        vEmojiOpen.store(false, std::memory_order_relaxed);
+        vEmojiWindow.store(nullptr, std::memory_order_relaxed);
+        ew = nullptr;
+    }
     if (vEmojiOpen.load(std::memory_order_relaxed) && ew) {
         if (k->vkCode == VK_PACKET) PostMessageW(ew, WM_APP + 12, k->scanCode, 0);
         else PostMessageW(ew, WM_APP + 10, k->vkCode, (LPARAM)(((_flag & F_SHIFT) ? 1u : 0u) | ((_flag & F_CONTROL) ? 2u : 0u) | ((_flag & F_ALT) ? 4u : 0u) | ((_flag & F_WIN) ? 8u : 0u) | ((_flag & F_CAPS) ? 16u : 0u)));
@@ -1324,6 +1342,13 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
     bool autoCapThisKey = false;
     if (vAutoCapitalize) {
         autoCapThisKey = _autoCapHelper.processKey(_keycode, shift, capsLock, OTHER_CONTROL_KEY);
+        // Not in a shell or a code editor (Enter ends a command: "git" must not become "Git"), and not in a
+        // password field, where a capital nobody can see breaks the login (e.g. email, Enter, then the
+        // password page). An undetermined focus counts as a password field (fail-closed).
+        if (autoCapThisKey && (_cachedIsShellTerminal || _cachedIsCodeEditor || site::focusedIsPassword())) {
+            autoCapThisKey = false;
+            _autoCapHelper.justApplied = false;
+        }
     }
 
     TLNoteKey(_keycode, _flag, autoCapThisKey);
@@ -1450,6 +1475,7 @@ static LRESULT CALLBACK keyboardHook(int nCode, WPARAM wParam, LPARAM lParam) {
 }
 
 static LRESULT CALLBACK mouseHook(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode == HC_ACTION) _lastHookEventTick.store(GetTickCount(), std::memory_order_relaxed);
     if (nCode == HC_ACTION && (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN || wParam == WM_MBUTTONDOWN)) {
         _lastFlag = 0;
         _maskPendingMods = 0;
@@ -1463,6 +1489,16 @@ static LRESULT CALLBACK mouseHook(int nCode, WPARAM wParam, LPARAM lParam) {
         else vKeyHandleEvent(vKeyEvent::Mouse, vKeyEventState::MouseDown, 0);
     }
     return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+}
+
+static void installInputHooks() {
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    if (_kbHook) UnhookWindowsHookEx(_kbHook);       // fails harmlessly when Windows already removed it
+    if (_mouseHook) UnhookWindowsHookEx(_mouseHook);
+    _kbHook = SetWindowsHookExW(WH_KEYBOARD_LL, keyboardHook, inst, 0);
+    _mouseHook = SetWindowsHookExW(WH_MOUSE_LL, mouseHook, inst, 0);
+    _lastHookEventTick.store(GetTickCount(), std::memory_order_relaxed);
+    _hookRunning.store(_kbHook != nullptr, std::memory_order_relaxed);
 }
 
 static VOID CALLBACK foregroundHook(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
@@ -1501,6 +1537,12 @@ static LRESULT CALLBACK hookMsgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         _lastFlag = 0;
         _maskPendingMods = 0;
         return 0;
+    case WM_HOOK_REINSTALL:
+        installInputHooks();
+        resyncModifierFlags();
+        _lastFlag = 0;
+        _maskPendingMods = 0;
+        return 0;
     }
     return DefWindowProcW(h, m, wp, lp);
 }
@@ -1527,12 +1569,10 @@ static void hookThreadProc(CoreSettings initialCfg, std::vector<BYTE> smartData)
     queryFrontMostApp();
     _tlApp = _frontApp;
 
-    _kbHook = SetWindowsHookExW(WH_KEYBOARD_LL, keyboardHook, inst, 0);
-    _mouseHook = SetWindowsHookExW(WH_MOUSE_LL, mouseHook, inst, 0);
+    installInputHooks();
     _fgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foregroundHook, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     _focusHook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, nullptr, [](HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) { site::pollPassword(); }, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
-    _hookRunning.store(_kbHook != nullptr, std::memory_order_relaxed);
     if (_hookReadyEvent) SetEvent(_hookReadyEvent);
 
     MSG msg;
@@ -1691,6 +1731,25 @@ void insertText(const std::wstring& text) {
         auto* p = new std::wstring(text);
         if (!PostMessageW(hw, WM_HOOK_INSERT_TEXT, 0, (LPARAM)p)) delete p;
     }
+}
+void checkHookHealth() {
+    HWND hw = _hookHwnd.load(std::memory_order_relaxed);
+    if (!hw) return;
+    LASTINPUTINFO lii = {sizeof(lii)};
+    if (!GetLastInputInfo(&lii)) return;
+    DWORD now = GetTickCount();
+    DWORD seen = _lastHookEventTick.load(std::memory_order_relaxed);
+    if ((LONG)(lii.dwTime - seen) < 2000) return;   // the hooks saw input up to the last one
+    if (now - lii.dwTime > 10000) return;           // decide only right after the input they missed
+    // Input that never reaches our hooks by design: an elevated app in front (UIPI), or the lock screen / UAC
+    if (_atomicUipiBlocked.load(std::memory_order_relaxed)) return;
+    HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    if (!desk) return;
+    CloseDesktop(desk);
+    static DWORD lastReinstall = 0;
+    if (lastReinstall && now - lastReinstall < 15000) return;
+    lastReinstall = now;
+    PostMessageW(hw, WM_HOOK_REINSTALL, 0, 0);
 }
 void resyncModifiers() {
     HWND hw = _hookHwnd.load(std::memory_order_relaxed);

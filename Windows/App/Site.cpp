@@ -156,12 +156,36 @@ static bool isAddressBarHint(IUIAutomationElement* el) {
     if (hit) return true;
     BSTR name = nullptr;
     if (SUCCEEDED(el->get_CurrentName(&name)) && name) {
-        if (wcsstr(name, L"Address") || wcsstr(name, L"address") || wcsstr(name, L"Tìm kiếm") || wcsstr(name, L"URL")) {
+        if (wcsstr(name, L"Address") || wcsstr(name, L"address") || wcsstr(name, L"Tìm kiếm") || wcsstr(name, L"tìm kiếm") ||
+            wcsstr(name, L"địa chỉ") || wcsstr(name, L"URL")) {
             hit = true;
         }
         SysFreeString(name);
     }
     return hit;
+}
+
+// The address bar found by the last full scan, for its window (worker thread only). Reading its value
+// is one cross-process call; FindAll over a browser's whole UI tree, every second, is what cost the CPU.
+static IUIAutomationElement* _barEl = nullptr;
+static HWND _barHwnd = nullptr;
+static void dropCachedBar() {
+    if (_barEl) { _barEl->Release(); _barEl = nullptr; }
+    _barHwnd = nullptr;
+}
+/// Host shown by the cached address bar; false when the element is gone (the caller scans again).
+static bool readCachedBarHost(std::wstring& host) {
+    if (!_barEl) return false;
+    IUIAutomationValuePattern* vp = nullptr;
+    if (FAILED(_barEl->GetCurrentPatternAs(UIA_ValuePatternId, IID_IUIAutomationValuePattern, (void**)&vp)) || !vp) return false;
+    BSTR b = nullptr;
+    HRESULT hr = vp->get_CurrentValue(&b);
+    vp->Release();
+    if (FAILED(hr)) return false;
+    std::wstring v = b ? std::wstring(b, SysStringLen(b)) : std::wstring();
+    if (b) SysFreeString(b);
+    host = looksLikeUrl(v) ? hostOf(v) : L"";
+    return true;
 }
 
 static bool currentHostInternal(IUIAutomation* uia) {
@@ -176,57 +200,77 @@ static bool currentHostInternal(IUIAutomation* uia) {
     std::wstring exe = exeForWindow(fg);
     if (core::isIgnoredSystemUiWindow(nullptr, exe.c_str())) return false;
     if (!isBrowser(exe) || !uia) {
+        dropCachedBar();
         std::lock_guard<std::mutex> lock(_hostMutex);
         bool changed = !_cachedHost.empty();
         _cachedHost.clear();
         return changed;
     }
 
-    IUIAutomationElement* root = nullptr;
-    if (FAILED(uia->ElementFromHandle(fg, &root)) || !root) return false;
-
     std::wstring host;
-    std::wstring fallbackHost;
-    VARIANT vt; vt.vt = VT_I4; vt.lVal = UIA_EditControlTypeId;
-    IUIAutomationCondition* cond = nullptr;
-    if (SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, vt, &cond)) && cond) {
-        IUIAutomationElementArray* arr = nullptr;
-        if (SUCCEEDED(root->FindAll(TreeScope_Descendants, cond, &arr)) && arr) {
-            int n = 0; arr->get_Length(&n);
-            int limit = (n > 256) ? 256 : n;
-            for (int i = 0; i < limit; i++) {
-                IUIAutomationElement* el = nullptr;
-                if (FAILED(arr->GetElement(i, &el)) || !el) continue;
-                IUIAutomationValuePattern* vp = nullptr;
-                if (SUCCEEDED(el->GetCurrentPatternAs(UIA_ValuePatternId, IID_IUIAutomationValuePattern, (void**)&vp)) && vp) {
-                    BSTR b = nullptr;
-                    if (SUCCEEDED(vp->get_CurrentValue(&b)) && b) {
-                        std::wstring v(b, SysStringLen(b));
-                        SysFreeString(b);
-                        if (looksLikeUrl(v)) {
-                            std::wstring h = hostOf(v);
-                            if (!h.empty()) {
-                                if (isAddressBarHint(el)) {
-                                    host = h;
-                                    vp->Release();
-                                    el->Release();
-                                    break;
+    bool haveHost = false;
+    if (_barEl && _barHwnd == fg) {
+        haveHost = readCachedBarHost(host);
+        if (!haveHost) dropCachedBar();
+    } else if (_barEl) {
+        dropCachedBar();
+    }
+
+    if (!haveHost) {
+        IUIAutomationElement* root = nullptr;
+        if (FAILED(uia->ElementFromHandle(fg, &root)) || !root) return false;
+
+        std::wstring fallbackHost;
+        VARIANT vt; vt.vt = VT_I4; vt.lVal = UIA_EditControlTypeId;
+        IUIAutomationCondition* cond = nullptr;
+        if (SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, vt, &cond)) && cond) {
+            IUIAutomationElementArray* arr = nullptr;
+            if (SUCCEEDED(root->FindAll(TreeScope_Descendants, cond, &arr)) && arr) {
+                int n = 0; arr->get_Length(&n);
+                int limit = (n > 256) ? 256 : n;
+                for (int i = 0; i < limit; i++) {
+                    IUIAutomationElement* el = nullptr;
+                    if (FAILED(arr->GetElement(i, &el)) || !el) continue;
+                    IUIAutomationValuePattern* vp = nullptr;
+                    if (SUCCEEDED(el->GetCurrentPatternAs(UIA_ValuePatternId, IID_IUIAutomationValuePattern, (void**)&vp)) && vp) {
+                        BSTR b = nullptr;
+                        if (SUCCEEDED(vp->get_CurrentValue(&b)) && b) {
+                            std::wstring v(b, SysStringLen(b));
+                            SysFreeString(b);
+                            if (looksLikeUrl(v)) {
+                                std::wstring h = hostOf(v);
+                                if (!h.empty()) {
+                                    if (isAddressBarHint(el)) {
+                                        host = h;
+                                        vp->Release();
+                                        dropCachedBar();
+                                        _barEl = el;          // keeps the reference
+                                        _barHwnd = fg;
+                                        break;
+                                    }
+                                    if (fallbackHost.empty()) fallbackHost = h;
                                 }
-                                if (fallbackHost.empty()) fallbackHost = h;
                             }
                         }
+                        vp->Release();
                     }
-                    vp->Release();
+                    el->Release();
                 }
-                el->Release();
+                arr->Release();
             }
-            arr->Release();
+            cond->Release();
         }
-        cond->Release();
-    }
-    root->Release();
+        root->Release();
 
-    if (host.empty()) host = fallbackHost;
+        if (host.empty()) host = fallbackHost;
+    }
+
+    // While the user types in the address bar its value is a half-typed URL or a search: keep the last
+    // site, so neither the language nor the per-site memory follows "vnexpress.n" and the like.
+    if (_barEl && _barHwnd == fg) {
+        BOOL typing = FALSE;
+        if (SUCCEEDED(_barEl->get_CurrentHasKeyboardFocus(&typing)) && typing) return false;
+    }
 
     // Discard stale UIA scan if user switched windows while UIA was scanning
     if (GetForegroundWindow() != fg) return false;
@@ -272,6 +316,7 @@ static void workerLoop() {
         });
     }
 
+    dropCachedBar();
     if (uia) {
         uia->Release();
         uia = nullptr;

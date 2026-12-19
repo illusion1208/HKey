@@ -11,7 +11,6 @@
 #include "AutoCap.h"
 #include "KeyMap.h"
 #include <cstdio>
-#include <cassert>
 #include <string>
 #include <vector>
 
@@ -47,6 +46,10 @@ static std::string typeWithRotational(const char* keys, int rotational) {
     }
     return o;
 }
+
+// CI builds Release, where NDEBUG turns assert() into nothing (and skips the calls inside it).
+// CHECK always runs, reports the failing line and counts it in `failed`.
+#define CHECK(cond) do { if (!(cond)) { printf("[FAIL] %s:%d: %s\n", __FILE__, __LINE__, #cond); failed++; } } while (0)
 
 int wmain() {
     printf("=== RUNNING UNIT TESTS ===\n\n");
@@ -155,22 +158,22 @@ int wmain() {
     else printf("[PASS] getBlacklist populated\n");
 
     // Test default items
-    assert(isAppBlacklisted(L"photoshop.exe"));
-    assert(isAppBlacklisted(L"Photoshop.EXE"));
-    assert(isAppBlacklisted(L"C:\\Adobe\\photoshop.exe"));
-    assert(isAppBlacklisted(L"valorant.exe"));
-    assert(isAppBlacklisted(L"cs2.exe"));
-    assert(!isAppBlacklisted(L"notepad.exe"));
-    assert(!isAppBlacklisted(L"word.exe"));
+    CHECK(isAppBlacklisted(L"photoshop.exe"));
+    CHECK(isAppBlacklisted(L"Photoshop.EXE"));
+    CHECK(isAppBlacklisted(L"C:\\Adobe\\photoshop.exe"));
+    CHECK(isAppBlacklisted(L"valorant.exe"));
+    CHECK(isAppBlacklisted(L"cs2.exe"));
+    CHECK(!isAppBlacklisted(L"notepad.exe"));
+    CHECK(!isAppBlacklisted(L"word.exe"));
     printf("[PASS] Default apps matching correctly (case-insensitive & paths)\n");
 
     // Test custom blacklist update
     std::vector<std::wstring> customList = {L"mygame.exe", L"blender.exe"};
     setBlacklist(customList);
-    assert(isAppBlacklisted(L"mygame.exe"));
-    assert(isAppBlacklisted(L"D:\\Steam\\steamapps\\common\\MyGame\\MyGame.exe"));
-    assert(isAppBlacklisted(L"blender.exe"));
-    assert(!isAppBlacklisted(L"photoshop.exe")); // not in custom list
+    CHECK(isAppBlacklisted(L"mygame.exe"));
+    CHECK(isAppBlacklisted(L"D:\\Steam\\steamapps\\common\\MyGame\\MyGame.exe"));
+    CHECK(isAppBlacklisted(L"blender.exe"));
+    CHECK(!isAppBlacklisted(L"photoshop.exe")); // not in custom list
     printf("[PASS] Custom blacklist set/get working properly\n");
 
     // Reset default blacklist
@@ -179,56 +182,66 @@ int wmain() {
         L"league of legends.exe", L"cs2.exe", L"dota2.exe", L"genshinimpact.exe", L"overwatch.exe"
     };
     setBlacklist(def);
-    assert(isAppBlacklisted(L"photoshop.exe"));
-    assert(!isAppBlacklisted(L"mygame.exe"));
+    CHECK(isAppBlacklisted(L"photoshop.exe"));
+    CHECK(!isAppBlacklisted(L"mygame.exe"));
     printf("[PASS] Reset to default blacklist succeeded\n");
 
     // Test toggle off
     setBlacklistEnabled(false);
-    assert(!isAppBlacklisted(L"photoshop.exe"));
+    CHECK(!isAppBlacklisted(L"photoshop.exe"));
     setBlacklistEnabled(true);
-    assert(isAppBlacklisted(L"photoshop.exe"));
+    CHECK(isAppBlacklisted(L"photoshop.exe"));
     printf("[PASS] Blacklist enable/disable toggle working\n");
 
     // Test 4: Terminal and Electron App Detection
     printf("\n--- Test 4: Terminal and Electron App Detection ---\n");
     using namespace hkey::core;
-    assert(isTerminalOrElectronApp(L"code.exe"));
-    assert(isTerminalOrElectronApp(L"Code.exe"));
-    assert(isTerminalOrElectronApp(L"C:\\Users\\User\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"));
-    assert(isTerminalOrElectronApp(L"cursor.exe"));
-    assert(isTerminalOrElectronApp(L"Cursor.exe"));
-    assert(isTerminalOrElectronApp(L"windowsterminal.exe"));
-    assert(isTerminalOrElectronApp(L"WindowsTerminal.exe"));
-    assert(isTerminalOrElectronApp(L"cmd.exe"));
-    assert(isTerminalOrElectronApp(L"powershell.exe"));
-    assert(isTerminalOrElectronApp(L"pwsh.exe"));
-    assert(isTerminalOrElectronApp(L"alacritty.exe"));
-    assert(isTerminalOrElectronApp(L"wezterm-gui.exe"));
-    assert(isTerminalOrElectronApp(L"ghostty.exe"));
-    assert(isTerminalOrElectronApp(L"idea64.exe"));
-    assert(isTerminalOrElectronApp(L"pycharm64.exe"));
-    assert(!isTerminalOrElectronApp(L"notepad.exe"));
-    assert(!isTerminalOrElectronApp(L"word.exe"));
-    assert(!isTerminalOrElectronApp(L"chrome.exe"));
-    assert(!isTerminalOrElectronApp(L"photoshop.exe"));
-    assert(!isTerminalOrElectronApp(L""));
+    CHECK(isTerminalOrElectronApp(L"code.exe"));
+    CHECK(isTerminalOrElectronApp(L"Code.exe"));
+    CHECK(isTerminalOrElectronApp(L"C:\\Users\\User\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"));
+    CHECK(isTerminalOrElectronApp(L"cursor.exe"));
+    CHECK(isTerminalOrElectronApp(L"Cursor.exe"));
+    CHECK(isTerminalOrElectronApp(L"windowsterminal.exe"));
+    CHECK(isTerminalOrElectronApp(L"WindowsTerminal.exe"));
+    CHECK(isTerminalOrElectronApp(L"cmd.exe"));
+    CHECK(isTerminalOrElectronApp(L"powershell.exe"));
+    CHECK(isTerminalOrElectronApp(L"pwsh.exe"));
+    CHECK(isTerminalOrElectronApp(L"alacritty.exe"));
+    CHECK(isTerminalOrElectronApp(L"wezterm-gui.exe"));
+    CHECK(isTerminalOrElectronApp(L"ghostty.exe"));
+    CHECK(isTerminalOrElectronApp(L"idea64.exe"));
+    CHECK(isTerminalOrElectronApp(L"pycharm64.exe"));
+    CHECK(!isTerminalOrElectronApp(L"notepad.exe"));
+    CHECK(!isTerminalOrElectronApp(L"word.exe"));
+    CHECK(!isTerminalOrElectronApp(L"chrome.exe"));
+    CHECK(!isTerminalOrElectronApp(L"photoshop.exe"));
+    CHECK(!isTerminalOrElectronApp(L""));
     printf("[PASS] Terminal and Electron apps detected accurately\n");
+    // Auto-capitalize is off in code editors (and shells): Enter there ends a line of code
+    CHECK(isCodeEditorApp(L"Code.exe"));
+    CHECK(isCodeEditorApp(L"C:\\Program Files\\JetBrains\\IntelliJ IDEA\\bin\\idea64.exe"));
+    CHECK(isCodeEditorApp(L"devenv.exe"));
+    CHECK(isCodeEditorApp(L"notepad++.exe"));
+    CHECK(!isCodeEditorApp(L"notepad.exe"));
+    CHECK(!isCodeEditorApp(L"discord.exe"));
+    CHECK(!isCodeEditorApp(L"winword.exe"));
+    CHECK(!isCodeEditorApp(L""));
+    printf("[PASS] Code editors detected for auto-capitalize exclusion\n");
 
     // Test 5: Terminal Delay and AutoCap Preferences
     printf("\n--- Test 5: Terminal Delay & AutoCap Prefs ---\n");
     setTerminalDelayEnabled(1);
-    assert(getTerminalDelayEnabled() == 1);
+    CHECK(getTerminalDelayEnabled() == 1);
     setTerminalDelayMs(20);
-    assert(getTerminalDelayMs() == 20);
+    CHECK(getTerminalDelayMs() == 20);
     setTerminalDelayMs(15);
-    assert(getTerminalDelayMs() == 15);
+    CHECK(getTerminalDelayMs() == 15);
     setAutoCapitalize(1);
-    assert(getAutoCapitalize() == 1);
+    CHECK(getAutoCapitalize() == 1);
     setAutoCapitalize(0);
-    assert(getAutoCapitalize() == 0);
+    CHECK(getAutoCapitalize() == 0);
     setAutoCapitalize(1);
-    assert(getAutoCapitalize() == 1);
+    CHECK(getAutoCapitalize() == 1);
     printf("[PASS] Terminal Delay & AutoCap Prefs get/set working\n");
 
     // Test 6: Auto-Capitalization Helper State Machine
@@ -237,104 +250,104 @@ int wmain() {
 
     // Sentence 1: Period + Space + Letter -> AutoCap
     ac.reset();
-    assert(!ac.processKey(KEY_C, false, false, false)); // 'c'
-    assert(!ac.processKey(KEY_H, false, false, false)); // 'h'
-    assert(!ac.processKey(KEY_A, false, false, false)); // 'a'
-    assert(!ac.processKey(KEY_O, false, false, false)); // 'o'
-    assert(!ac.processKey(KEY_DOT, false, false, false)); // '.'
-    assert(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
+    CHECK(!ac.processKey(KEY_C, false, false, false)); // 'c'
+    CHECK(!ac.processKey(KEY_H, false, false, false)); // 'h'
+    CHECK(!ac.processKey(KEY_A, false, false, false)); // 'a'
+    CHECK(!ac.processKey(KEY_O, false, false, false)); // 'o'
+    CHECK(!ac.processKey(KEY_DOT, false, false, false)); // '.'
+    CHECK(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
     bool shouldCap1 = ac.processKey(KEY_B, false, false, false); // 'b'
-    assert(shouldCap1); // Should capitalize 'B'
+    CHECK(shouldCap1); // Should capitalize 'B'
     printf("[PASS] Period + space + letter auto-capitalizes\n");
 
     // Follow-up letter in same word should NOT auto-cap
-    assert(!ac.processKey(KEY_A, false, false, false)); // 'a'
-    assert(!ac.processKey(KEY_N, false, false, false)); // 'n'
+    CHECK(!ac.processKey(KEY_A, false, false, false)); // 'a'
+    CHECK(!ac.processKey(KEY_N, false, false, false)); // 'n'
 
     // Sentence 2: Question mark + Space + Letter -> AutoCap
-    assert(!ac.processKey(KEY_SLASH, true, false, false)); // '?' (Shift + /)
-    assert(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
+    CHECK(!ac.processKey(KEY_SLASH, true, false, false)); // '?' (Shift + /)
+    CHECK(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
     bool shouldCap2 = ac.processKey(KEY_T, false, false, false); // 't'
-    assert(shouldCap2);
+    CHECK(shouldCap2);
     printf("[PASS] Question mark + space + letter auto-capitalizes\n");
 
     // Sentence 3: Exclamation mark + Space + Letter -> AutoCap
     ac.reset();
-    assert(!ac.processKey(KEY_1, true, false, false)); // '!' (Shift + 1)
-    assert(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
-    assert(ac.processKey(KEY_V, false, false, false)); // 'v'
+    CHECK(!ac.processKey(KEY_1, true, false, false)); // '!' (Shift + 1)
+    CHECK(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
+    CHECK(ac.processKey(KEY_V, false, false, false)); // 'v'
     printf("[PASS] Exclamation + space + letter auto-capitalizes\n");
 
     // Sentence 4: Enter (Newline) -> AutoCap next line
     ac.reset();
-    assert(!ac.processKey(KEY_RETURN, false, false, false)); // Enter
-    assert(ac.processKey(KEY_H, false, false, false)); // 'h'
+    CHECK(!ac.processKey(KEY_RETURN, false, false, false)); // Enter
+    CHECK(ac.processKey(KEY_H, false, false, false)); // 'h'
     printf("[PASS] Enter newline auto-capitalizes first letter\n");
 
     // Sentence 5: Decimal number: 3.14 should NOT capitalize
     ac.reset();
-    assert(!ac.processKey(KEY_3, false, false, false)); // '3'
-    assert(!ac.processKey(KEY_DOT, false, false, false)); // '.'
-    assert(!ac.processKey(KEY_1, false, false, false)); // '1'
-    assert(!ac.processKey(KEY_4, false, false, false)); // '4'
-    assert(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
+    CHECK(!ac.processKey(KEY_3, false, false, false)); // '3'
+    CHECK(!ac.processKey(KEY_DOT, false, false, false)); // '.'
+    CHECK(!ac.processKey(KEY_1, false, false, false)); // '1'
+    CHECK(!ac.processKey(KEY_4, false, false, false)); // '4'
+    CHECK(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
     // After "3.14 ", typing next letter should NOT auto-cap because '.' was followed by '1' (not space)
-    assert(!ac.processKey(KEY_K, false, false, false));
+    CHECK(!ac.processKey(KEY_K, false, false, false));
     printf("[PASS] Decimal number (3.14) does NOT trigger auto-capitalization\n");
 
     // Sentence 6: Numbered list: "1. " SHOULD auto-cap
     ac.reset();
-    assert(!ac.processKey(KEY_1, false, false, false)); // '1'
-    assert(!ac.processKey(KEY_DOT, false, false, false)); // '.'
-    assert(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
-    assert(ac.processKey(KEY_D, false, false, false)); // 'd' -> should cap
+    CHECK(!ac.processKey(KEY_1, false, false, false)); // '1'
+    CHECK(!ac.processKey(KEY_DOT, false, false, false)); // '.'
+    CHECK(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
+    CHECK(ac.processKey(KEY_D, false, false, false)); // 'd' -> should cap
     printf("[PASS] Numbered list item (1. ) DOES trigger auto-capitalization\n");
 
     // Sentence 7: URL / extension: "test.com" should NOT auto-cap
     ac.reset();
-    assert(!ac.processKey(KEY_T, false, false, false));
-    assert(!ac.processKey(KEY_DOT, false, false, false));
-    assert(!ac.processKey(KEY_C, false, false, false)); // 'c' immediately after dot
-    assert(!ac.processKey(KEY_O, false, false, false));
-    assert(!ac.processKey(KEY_M, false, false, false));
+    CHECK(!ac.processKey(KEY_T, false, false, false));
+    CHECK(!ac.processKey(KEY_DOT, false, false, false));
+    CHECK(!ac.processKey(KEY_C, false, false, false)); // 'c' immediately after dot
+    CHECK(!ac.processKey(KEY_O, false, false, false));
+    CHECK(!ac.processKey(KEY_M, false, false, false));
     printf("[PASS] URL domain (test.com) does NOT auto-capitalize\n");
 
     // Sentence 8: Abbreviation: "tp. " should NOT auto-cap
     ac.reset();
-    assert(!ac.processKey(KEY_T, false, false, false)); // 't'
-    assert(!ac.processKey(KEY_P, false, false, false)); // 'p'
-    assert(!ac.processKey(KEY_DOT, false, false, false)); // '.'
-    assert(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
-    assert(!ac.processKey(KEY_H, false, false, false)); // 'h' -> should NOT cap
+    CHECK(!ac.processKey(KEY_T, false, false, false)); // 't'
+    CHECK(!ac.processKey(KEY_P, false, false, false)); // 'p'
+    CHECK(!ac.processKey(KEY_DOT, false, false, false)); // '.'
+    CHECK(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
+    CHECK(!ac.processKey(KEY_H, false, false, false)); // 'h' -> should NOT cap
     printf("[PASS] Abbreviation (tp. ) does NOT trigger auto-capitalization\n");
 
     // Sentence 9: Quote after dot: ." Chào
     ac.reset();
-    assert(!ac.processKey(KEY_DOT, false, false, false)); // '.'
-    assert(!ac.processKey(KEY_QUOTE, true, false, false)); // '"'
-    assert(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
-    assert(ac.processKey(KEY_C, false, false, false)); // 'c' -> should cap
+    CHECK(!ac.processKey(KEY_DOT, false, false, false)); // '.'
+    CHECK(!ac.processKey(KEY_QUOTE, true, false, false)); // '"'
+    CHECK(!ac.processKey(KEY_SPACE, false, false, false)); // ' '
+    CHECK(ac.processKey(KEY_C, false, false, false)); // 'c' -> should cap
     printf("[PASS] Punctuation followed by quote (.\" ) auto-capitalizes\n");
 
     // Sentence 10: Backspace undo auto-cap
     ac.reset();
-    assert(!ac.processKey(KEY_DOT, false, false, false));
-    assert(!ac.processKey(KEY_SPACE, false, false, false));
-    assert(ac.processKey(KEY_A, false, false, false)); // Auto-capped
+    CHECK(!ac.processKey(KEY_DOT, false, false, false));
+    CHECK(!ac.processKey(KEY_SPACE, false, false, false));
+    CHECK(ac.processKey(KEY_A, false, false, false)); // Auto-capped
     // User hits Backspace immediately to undo
-    assert(!ac.processKey(KEY_DELETE, false, false, false));
+    CHECK(!ac.processKey(KEY_DELETE, false, false, false));
     // User re-types 'a' lowercase -> should NOT cap again!
-    assert(!ac.processKey(KEY_A, false, false, false));
+    CHECK(!ac.processKey(KEY_A, false, false, false));
     printf("[PASS] Backspace immediate undo cancels auto-capitalization\n");
 
     // Sentence 11: Taskbar / tray windows must be ignored for smart switch while File Explorer & browsers are tracked
-    assert(hkey::core::isIgnoredSystemUiWindow(L"Shell_TrayWnd", L"explorer.exe"));
-    assert(hkey::core::isIgnoredSystemUiWindow(L"Shell_SecondaryTrayWnd", L"explorer.exe"));
-    assert(hkey::core::isIgnoredSystemUiWindow(L"NotifyIconOverflowWindow", L"explorer.exe"));
-    assert(hkey::core::isIgnoredSystemUiWindow(L"TopLevelWindowForOverflowXamlIsland", L"ShellHost.exe"));
-    assert(hkey::core::isIgnoredSystemUiWindow(L"Windows.UI.Core.CoreWindow", L"ShellExperienceHost.exe"));
-    assert(!hkey::core::isIgnoredSystemUiWindow(L"CabinetWClass", L"explorer.exe"));
-    assert(!hkey::core::isIgnoredSystemUiWindow(L"Chrome_WidgetWin_1", L"chrome.exe"));
+    CHECK(hkey::core::isIgnoredSystemUiWindow(L"Shell_TrayWnd", L"explorer.exe"));
+    CHECK(hkey::core::isIgnoredSystemUiWindow(L"Shell_SecondaryTrayWnd", L"explorer.exe"));
+    CHECK(hkey::core::isIgnoredSystemUiWindow(L"NotifyIconOverflowWindow", L"explorer.exe"));
+    CHECK(hkey::core::isIgnoredSystemUiWindow(L"TopLevelWindowForOverflowXamlIsland", L"ShellHost.exe"));
+    CHECK(hkey::core::isIgnoredSystemUiWindow(L"Windows.UI.Core.CoreWindow", L"ShellExperienceHost.exe"));
+    CHECK(!hkey::core::isIgnoredSystemUiWindow(L"CabinetWClass", L"explorer.exe"));
+    CHECK(!hkey::core::isIgnoredSystemUiWindow(L"Chrome_WidgetWin_1", L"chrome.exe"));
     printf("[PASS] Taskbar/tray windows ignored for SmartSwitch without blocking File Explorer/Chrome\n");
 
     // Test 7: Engine Edge Cases & Regression Coverage

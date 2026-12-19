@@ -129,3 +129,6 @@ H8	1	nawngj<<<a	na	1	deleting ặ removes breve w and tone j
 H8	1	dduowcj<<a	đưa	1	deleting ợ keeps w needed by ư
 H8	1	huowng<<<	hư	1	deleting ơng from hương keeps ư with shared w
 H8	1	huowng<<<w	huw	1	typing w after hương<<< cleanly undoes ư to uw (not hưw)
+H8	1	sw<oftware 	software 	0	deleting a lone-w ư keeps the key typed before it (not oftware)
+H8	1	tw<rust 	trust 	0	deleting tư back to t keeps t in the key states (not rust)
+H8	1	b[<ird 	bird 	0	deleting a lone-[ ơ keeps the key typed before it (not ird)

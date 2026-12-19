@@ -4,6 +4,18 @@
 Mỗi bản phát hành **phải** có mục ở đây; CI lấy nội dung mục này làm release notes.
 
 ## [Unreleased]
+### Sửa
+- Mất chữ cái đứng trước khi gõ `w` (hoặc `[`) ra `ư`/`ơ` rồi xoá: `tw`, Backspace, `rust` từng ra `rust` thay vì `trust` (lỗi của H8).
+- Không tự viết hoa trong terminal, trình soạn code và ô mật khẩu (`git` sau Enter không còn thành `Git`; mật khẩu sau trang nhập email không bị viết hoa chữ đầu).
+- Backspace sau khi tự sửa lỗi gõ bằng Enter không còn gõ lại từ cũ vào ô chat trống.
+- Bảng emoji đã đóng không còn có thể giữ toàn bộ phím của hệ thống.
+- Bật/tắt gõ tắt từ khay hệ thống không còn chạm vào bộ đệm của luồng bàn phím (data race).
+- Cập nhật bản portable thất bại thì mở lại HKey cũ thay vì để máy không có bộ gõ.
+### Thay đổi
+- Tự cài lại hook bàn phím/chuột khi Windows âm thầm gỡ hook (gõ tiếng Việt "tự nhiên mất").
+- Đọc ô địa chỉ trình duyệt từ bộ nhớ đệm thay vì quét toàn bộ cây UI Automation mỗi giây; không đổi site khi đang gõ trong ô địa chỉ.
+- Updater không theo chuyển hướng từ HTTPS xuống HTTP.
+- `unit_test` chạy đủ các kiểm tra ở bản Release (trước đây `assert` bị `NDEBUG` bỏ qua).
 
 ## [1.2.3] - 2026-12-03
 ### Sửa

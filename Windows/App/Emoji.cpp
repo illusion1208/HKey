@@ -587,7 +587,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     }
-    case WM_DESTROY: dropGraphics(); _win = nullptr; return 0;
+    case WM_DESTROY: dropGraphics(); if (_open) { _open = false; core::setEmojiPickerOpen(false, nullptr); } _win = nullptr; return 0;
     }
     return DefWindowProcW(h, m, w, l);
 }

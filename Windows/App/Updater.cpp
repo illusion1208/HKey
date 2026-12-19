@@ -360,7 +360,8 @@ static bool httpGet(const std::wstring& url, std::vector<unsigned char>& out, in
     if (!s) return false;
 
     WinHttpSetTimeouts(s, 10000, 10000, 15000, 30000);
-    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    // GitHub redirects asset downloads to its CDN over HTTPS; never follow a redirect down to plain HTTP
+    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
     WinHttpSetOption(s, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
 
     bool ok = false;
@@ -706,6 +707,9 @@ static int applyStagedPortableUpdate(const std::wstring& targetExe, DWORD oldPid
         if (fileExists(backupPath) && !fileExists(targetExe)) {
             MoveFileExW(backupPath.c_str(), targetExe.c_str(), MOVEFILE_REPLACE_EXISTING);
         }
+        // The old HKey has already quit (it forgot the pending update before handing over): bring it back,
+        // or a failed copy (antivirus, a locked file) would leave the user with no input method at all.
+        if (relaunch && fileExists(targetExe)) spawnProcess(targetExe, L"", dirOfPath(targetExe));
         return 1;
     }
 

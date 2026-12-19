@@ -2514,6 +2514,8 @@ void vKeyHandleEvent(const vKeyEvent& event,
                     _longWordHelper.pop_back();
                     _index++;
                 }
+                //keys of the deleted letter that were found and removed from KeyStates
+                bool removedModifierKey = false;
                 if (deletedChar & MARK_MASK) {
                     Uint16 markKey = 0;
                     if (deletedChar & MARK1_MASK) markKey = KEY_S;
@@ -2521,10 +2523,10 @@ void vKeyHandleEvent(const vKeyEvent& event,
                     else if (deletedChar & MARK3_MASK) markKey = KEY_R;
                     else if (deletedChar & MARK4_MASK) markKey = KEY_X;
                     else if (deletedChar & MARK5_MASK) markKey = KEY_J;
-                    if (markKey) removeLastKeyState(markKey);
+                    if (markKey && removeLastKeyState(markKey)) removedModifierKey = true;
                 }
                 if (deletedChar & TONE_MASK) {
-                    removeLastKeyState((Uint16)(deletedChar & CHAR_MASK));
+                    if (removeLastKeyState((Uint16)(deletedChar & CHAR_MASK))) removedModifierKey = true;
                 }
                 if (deletedChar & TONEW_MASK) {
                     bool otherToneW = false;
@@ -2532,14 +2534,15 @@ void vKeyHandleEvent(const vKeyEvent& event,
                         if (TypingWord[xi] & TONEW_MASK) { otherToneW = true; break; }
                     }
                     if (!otherToneW) {
-                        if (!removeLastKeyState(KEY_W)) {
-                            if (!removeLastKeyState(KEY_LEFT_BRACKET)) {
-                                removeLastKeyState(KEY_RIGHT_BRACKET);
-                            }
+                        if (removeLastKeyState(KEY_W) || removeLastKeyState(KEY_LEFT_BRACKET) ||
+                            removeLastKeyState(KEY_RIGHT_BRACKET)) {
+                            removedModifierKey = true;
                         }
                     }
                 }
-                if (!removeLastKeyState((Uint16)(deletedChar & CHAR_MASK)) && _stateIndex > 0) {
+                //H8: a letter made by one key alone (w -> ư, [ -> ơ) has no state for its base vowel; dropping
+                //one more state here would delete a key typed before it ("sw<oftware" -> "oftware").
+                if (!removeLastKeyState((Uint16)(deletedChar & CHAR_MASK)) && !removedModifierKey && _stateIndex > 0) {
                     _stateIndex--;
                     while (_asDropN > 0 && _stateIndex < _asDropPos[_asDropN - 1]) _asDropN--;
                 }

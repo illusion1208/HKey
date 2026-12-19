@@ -87,6 +87,22 @@ inline bool isShellTerminalApp(const std::wstring& app) {
     for (const auto* s : shells) if (name == s) return true;
     return false;
 }
+// Code editors and IDEs: Enter ends a line of code, not a sentence, so auto-capitalize stays off there.
+inline bool isCodeEditorApp(const std::wstring& app) {
+    if (app.empty() || app == L"UnknownApp") return false;
+    std::wstring name = app;
+    size_t slash = name.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) name = name.substr(slash + 1);
+    for (auto& c : name) c = (wchar_t)towlower(c);
+    static const wchar_t* editors[] = {
+        L"code.exe", L"code - insiders.exe", L"cursor.exe", L"windsurf.exe", L"zed.exe", L"devenv.exe",
+        L"idea64.exe", L"pycharm64.exe", L"webstorm64.exe", L"clion64.exe", L"rider64.exe", L"goland64.exe",
+        L"phpstorm64.exe", L"rustrover64.exe", L"datagrip64.exe", L"studio64.exe",
+        L"sublime_text.exe", L"notepad++.exe", L"gvim.exe", L"nvim-qt.exe"
+    };
+    for (const auto* e : editors) if (name == e) return true;
+    return false;
+}
 
 /// Called on the UI thread whenever the language changes (menu icon, settings window).
 void setLanguageObserver(std::function<void(int)> f);
@@ -101,6 +117,9 @@ void resetTyping();
 void insertText(const std::wstring& text);
 /// Resync modifier state (e.g., after sleep/resume)
 void resyncModifiers();
+/// UI thread, about once a second: reinstalls the keyboard/mouse hooks when input reached the system but not
+/// them (Windows silently drops a low-level hook that once answered too slowly, and typing just stops working)
+void checkHookHealth();
 
 // Typing log
 std::wstring typingLogPath();
