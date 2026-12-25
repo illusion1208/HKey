@@ -437,7 +437,7 @@ static void buildMain() {
         SendMessageW(mark, CB_ADDSTRING, 0, (LPARAM)L"hoà, thuý"); SendMessageW(mark, CB_ADDSTRING, 0, (LPARAM)L"hòa, thúy"); SendMessageW(mark, CB_SETCURSEL, prefs::getInt(L"ModernOrthography", 1) ? 0 : 1, 0);
         SetWindowPos(mark, nullptr, W - MARGIN - 16 - 130, _y - ROW + 4, 130, 200, SWP_NOZORDER);
         toggleRow(L"Kiểm tra chính tả", L"Chỉ bỏ dấu khi từ đang gõ đúng quy tắc chính tả tiếng Việt.", C_SPELL, prefs::getInt(L"Spelling", 1) != 0);
-        toggleRow(L"Tự sửa lỗi gõ", L"Tự sửa từ gõ nhầm hoặc đảo phím khi bấm dấu cách (vd: cso → có, teh → the). Bấm Xoá ngay sau đó để hoàn tác.", C_AUTOCORRECT, prefs::getInt(L"AutoCorrect", 1) != 0);
+        toggleRow(L"Tự sửa lỗi gõ", L"Tự sửa từ gõ nhầm hoặc đảo phím khi bấm dấu cách (vd: cso → có, teh → the). Bấm Xoá ngay sau đó để hoàn tác; hoàn tác hoặc gõ lại 2 lần cùng một từ thì HKey tự ghi nhớ và không sửa từ đó nữa.", C_AUTOCORRECT, prefs::getInt(L"AutoCorrect", 1) != 0);
         toggleRow(L"Tự động viết hoa đầu câu", L"Tự động viết hoa chữ cái đầu tiên sau dấu chấm (.), hỏi (?), than (!) hoặc khi xuống dòng.", C_AUTOCAP, prefs::getAutoCapitalize() != 0);
         endGroup();
         beginGroup(L"Gõ tắt & Hệ thống");

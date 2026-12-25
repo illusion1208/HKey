@@ -5,6 +5,7 @@
 //     password-field bypass and the shared browser list (H10, H12).
 #include "Core.h"
 #include "AutoCap.h"
+#include "AutoCorrectLearn.h"
 #include "Site.h"
 #include "KeyMap.h"
 #include "Prefs.h"
@@ -131,6 +132,9 @@ struct AsyncState {
     int pendingInputMethod = -1;
     bool hasSmartSwitchSave = false;
     std::vector<Byte> smartSwitchBytes;
+    bool hasAutoCorrectLearnSave = false;
+    std::wstring acIgnoredData;
+    std::wstring acPendingData;
     std::map<std::wstring, int> tlCounters;
     bool pendingLogFlush = false;
     bool pendingEmoji = false;
@@ -178,6 +182,22 @@ static AutoFixUndo _autoFixUndo = {};
 static Uint32 _undoneKeys[MAX_BUFF];
 static int _undoneCount = 0;
 static char _autoCorrectUndoneRaw[32] = {};
+static hkey::AutoCorrectLearner _acLearner;
+static char _lastCorrectedRaw[32] = {};
+static ULONGLONG _lastCorrectedTick = 0;
+
+static void saveAutoCorrectLearnAsync() {
+    std::lock_guard<std::mutex> lk(_async.mu);
+    _async.acIgnoredData = _acLearner.serializeIgnored();
+    _async.acPendingData = _acLearner.serializePending();
+    _async.hasAutoCorrectLearnSave = true;
+    postUiAsync();
+}
+static void recordAutoCorrectRejection(const char* raw) {
+    if (raw && raw[0] && _acLearner.recordRejection(raw)) {
+        saveAutoCorrectLearnAsync();
+    }
+}
 
 static void StartEnglishWord(bool valid) { _enCount = 0; _enValid = valid; _enAfterShortcut = false; }
 static void ResetEnglishWord(bool valid) { _enAfterDouble = false; _undoneCount = 0; StartEnglishWord(valid); _enPrevN = 0; vAutoSwitchForget(); }
@@ -624,6 +644,8 @@ static void onForegroundChangedInternal() {
     updateOtherInputLanguage();
     if (!queryFrontMostApp()) return;
     discardDeferred(); // Focus moved to another window: never inject held-back text into the new app
+    _lastCorrectedRaw[0] = 0;
+    _lastCorrectedTick = 0;
     _siteHost.clear();
     ResetAllTypingState();
     TLEndWord("app"); _tlApp = _frontApp;
@@ -1006,6 +1028,11 @@ static bool UndoAutoFixWithBackspace() {
     ResetEnglishWord(false);
     strncpy(_autoCorrectUndoneRaw, undoneRaw, 31);
     _autoCorrectUndoneRaw[31] = 0;
+    if (undoneRaw[0] != 0) {
+        _lastCorrectedRaw[0] = 0;
+        _lastCorrectedTick = 0;
+        recordAutoCorrectRejection(undoneRaw);
+    }
     if (vLanguage == 0 && _autoFixUndo.keyCount > 0) {
         memcpy(_enKeys, _autoFixUndo.keys, _autoFixUndo.keyCount * sizeof(Uint32));
         _enCount = _autoFixUndo.keyCount;
@@ -1113,6 +1140,17 @@ static bool TryAutoCorrectAtBreak(bool shift, const Uint32* enSnapKeys = nullptr
         return false;
     }
     _autoCorrectUndoneRaw[0] = 0;
+    if (_acLearner.isIgnored(raw)) {
+        return false;
+    }
+    // User manually deleted the corrected word and retyped the raw word within 30s (e.g. after Enter): count as rejection.
+    if (_lastCorrectedRaw[0] && strcmp(_lastCorrectedRaw, raw) == 0 &&
+        (GetTickCount64() - _lastCorrectedTick) <= 30000ULL) {
+        _lastCorrectedRaw[0] = 0;
+        _lastCorrectedTick = 0;
+        recordAutoCorrectRejection(raw);
+        return false;
+    }
 
     if (vAutoSwitchWordScore(0, raw, nullptr, nullptr) > -1000 ||
         vAutoSwitchWordScore(1, raw, nullptr, nullptr) > -1000 ||
@@ -1156,6 +1194,9 @@ static bool TryAutoCorrectAtBreak(bool shift, const Uint32* enSnapKeys = nullptr
     _autoFixUndo.keyCount = 0;
     strncpy(_autoFixUndo.rawForNoRepeat, raw, 31);
     _autoFixUndo.rawForNoRepeat[31] = 0;
+    strncpy(_lastCorrectedRaw, raw, 31);
+    _lastCorrectedRaw[31] = 0;
+    _lastCorrectedTick = GetTickCount64();
 
     // Partial reset on purpose: _autoFixUndo was just armed for Backspace undo, and delimiter AutoCap state stays intact.
     if (vAutoSwitchByTyping && cand[0].vietnamese != vLanguage) {
@@ -1694,8 +1735,12 @@ static LRESULT CALLBACK hookMsgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
-static void hookThreadProc(CoreSettings initialCfg, std::vector<BYTE> smartData) {
+static void hookThreadProc(CoreSettings initialCfg, std::vector<BYTE> smartData,
+                           std::wstring acIgnored, std::wstring acPending) {
     _hookThreadId.store(GetCurrentThreadId(), std::memory_order_relaxed);
+    _acLearner.clear();
+    _acLearner.loadIgnored(acIgnored);
+    _acLearner.loadPending(acPending);
     HINSTANCE inst = GetModuleHandleW(nullptr);
     static const wchar_t* CLS = L"HKeyHookMsg";
     WNDCLASSW wc = {}; wc.lpfnWndProc = hookMsgProc; wc.hInstance = inst; wc.lpszClassName = CLS;
@@ -1743,9 +1788,12 @@ bool start() {
     macro::init();
     CoreSettings initialCfg = readSettingsSnapshot();
     std::vector<BYTE> smartData = prefs::getBinary(L"smartSwitchKey");
+    std::wstring acIgnored = prefs::getString(L"AutoCorrectIgnore", L"");
+    std::wstring acPending = prefs::getString(L"AutoCorrectRejects", L"");
 
     _hookReadyEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    _hookThread = std::thread(hookThreadProc, std::move(initialCfg), std::move(smartData));
+    _hookThread = std::thread(hookThreadProc, std::move(initialCfg), std::move(smartData),
+                              std::move(acIgnored), std::move(acPending));
     if (_hookReadyEvent) {
         WaitForSingleObject(_hookReadyEvent, 3000);
         CloseHandle(_hookReadyEvent);
@@ -1777,6 +1825,9 @@ void processUiAsyncNotifications() {
     int saveIm = -1;
     bool hasSs = false;
     std::vector<Byte> ssBytes;
+    bool hasAcSave = false;
+    std::wstring acIgnored;
+    std::wstring acPending;
     std::map<std::wstring, int> counters;
     bool doFlush = false;
     bool doEmoji = false;
@@ -1790,6 +1841,12 @@ void processUiAsyncNotifications() {
             ssBytes.swap(_async.smartSwitchBytes);
             _async.hasSmartSwitchSave = false;
         }
+        if (_async.hasAutoCorrectLearnSave) {
+            hasAcSave = true;
+            acIgnored.swap(_async.acIgnoredData);
+            acPending.swap(_async.acPendingData);
+            _async.hasAutoCorrectLearnSave = false;
+        }
         counters.swap(_async.tlCounters);
         doFlush = _async.pendingLogFlush; _async.pendingLogFlush = false;
         doEmoji = _async.pendingEmoji; _async.pendingEmoji = false;
@@ -1798,6 +1855,10 @@ void processUiAsyncNotifications() {
 
     if (soundLang >= 0) PlaySwitchSound(soundLang);
     if (hasSs) prefs::setBinary(L"smartSwitchKey", ssBytes.data(), (DWORD)ssBytes.size());
+    if (hasAcSave) {
+        prefs::setString(L"AutoCorrectIgnore", acIgnored);
+        prefs::setString(L"AutoCorrectRejects", acPending);
+    }
     if (saveIm >= 0) prefs::setInt(L"InputMethod", saveIm);
     for (const auto& kv : counters) {
         prefs::setInt(kv.first.c_str(), prefs::getInt(kv.first.c_str(), 0) + kv.second);

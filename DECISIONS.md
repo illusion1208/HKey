@@ -57,7 +57,7 @@ Trạng thái: **Shipped**, **Agreed**, **Rejected**.
 
 ## H6. Auto-correct (TouchModel) trên bàn phím vật lý
 **Trạng thái:** Shipped 1.2.2
-**Quyết định:** bật mặc định (`AutoCorrect = 1`, có công tắc tắt trong Settings) và hỗ trợ hoàn tác bằng Backspace ngay sau khi tự sửa (`UndoAutoFixWithBackspace` + `_autoCorrectUndoneRaw` chặn sửa lặp lại cùng một từ thô).
+**Quyết định:** bật mặc định (`AutoCorrect = 1`, có công tắc tắt trong Settings) và hỗ trợ hoàn tác bằng Backspace ngay sau khi tự sửa (`UndoAutoFixWithBackspace` + `_autoCorrectUndoneRaw` chặn sửa lặp lại cùng một từ thô). Khi người dùng hoàn tác hoặc xoá sửa lại đúng từ gốc (trong vòng 30 giây) **2 lần**, HKey tự đưa từ đó vào danh sách bỏ qua lưu ở `AutoCorrectIgnore` / `AutoCorrectRejects` (`AutoCorrectLearn.h`) để không tự sửa từ đó nữa.
 **Lưu ý:** TouchModel của Vikey được tinh chỉnh cho bàn phím cảm ứng iOS; ngưỡng false-fix trên desktop cần theo dõi và đo lại nếu mở rộng tập từ.
 
 ## H5. Chế độ trễ phím cho Terminal/Electron; tự viết hoa

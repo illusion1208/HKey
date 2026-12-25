@@ -9,6 +9,7 @@
 #include "Prefs.h"
 #include "Core.h"
 #include "AutoCap.h"
+#include "AutoCorrectLearn.h"
 #include "KeyMap.h"
 #include <algorithm>
 #include <cstdio>
@@ -642,6 +643,37 @@ int wmain() {
             failed++;
         } else {
             printf("[PASS] isShellTerminalApp classification OK\n");
+        }
+
+        // AutoCorrectLearner: ignore a word persistently after 2 rejections (undo or manual retype)
+        {
+            hkey::AutoCorrectLearner learner;
+            CHECK(!learner.isIgnored("agy"));
+            CHECK(learner.recordRejection("agy"));
+            CHECK(!learner.isIgnored("agy"));
+            CHECK(learner.recordRejection("AGY"));
+            CHECK(learner.isIgnored("agy"));
+            CHECK(learner.isIgnored("Agy"));
+            CHECK(!learner.recordRejection("agy")); // already ignored
+            CHECK(!learner.isIgnored("cso"));
+            CHECK(!learner.recordRejection(""));
+            CHECK(!learner.recordRejection("a"));
+            CHECK(!learner.recordRejection("a1"));
+            CHECK(!learner.recordRejection("foo bar"));
+
+            CHECK(learner.recordRejection("xyz")); // pending = 1
+            std::wstring savedIgn = learner.serializeIgnored();
+            std::wstring savedPend = learner.serializePending();
+
+            hkey::AutoCorrectLearner reloaded;
+            reloaded.loadIgnored(savedIgn);
+            reloaded.loadPending(savedPend);
+            CHECK(reloaded.isIgnored("agy"));
+            CHECK(!reloaded.isIgnored("xyz"));
+            CHECK(reloaded.recordRejection("xyz")); // 2nd rejection across restart
+            CHECK(reloaded.isIgnored("xyz"));
+            CHECK(!reloaded.isIgnored("cso"));
+            printf("[PASS] AutoCorrectLearner learns & persists rejected words after 2 hits\n");
         }
     }
 

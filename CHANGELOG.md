@@ -5,6 +5,7 @@ Mỗi bản phát hành **phải** có mục ở đây; CI lấy nội dung mụ
 
 ## [Unreleased]
 ### Thêm
+- Tự sửa lỗi gõ tự học từ bị người dùng từ chối: hoàn tác bằng Backspace hoặc xoá gõ lại từ gốc (trong 30 giây) 2 lần (vd: `agy` → `gay`) thì HKey tự ghi nhớ và không sửa từ đó nữa.
 - Gõ tắt có dấu câu và ký hiệu: `v.v`, `ko?`, `tp.hcm`, `5/5`, `a-b`, `c++`.
 - Bỏ qua ô mật khẩu (mặc định bật): trong ô mật khẩu, Telex, gõ tắt và tự sửa lỗi không chạy.
 - Cốc Cốc được nhớ ngôn ngữ theo trang web như Chrome.
