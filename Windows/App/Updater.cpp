@@ -37,7 +37,7 @@ static const wchar_t* ARCH = L"arm64";
 static const wchar_t* ARCH = L"x64";
 #endif
 
-static const wchar_t* DEFAULT_REPO = L"nghoang1288/HKey";
+static const wchar_t* DEFAULT_REPO = L"illusion1208/HKey";
 
 // H7: built from Windows/App/update_pubkey.txt. With a key, an update is installed only when the release's
 // update.txt carries a valid signature of this key, names the same version, and lists the file's SHA-256

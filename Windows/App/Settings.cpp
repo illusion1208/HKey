@@ -535,7 +535,7 @@ static LRESULT CALLBACK mainProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case C_EMOJI: prefs::setInt(L"EmojiPicker", toggleOn(c)); core::reloadSettings(); emoji::settingsChanged(); afterHotkeyChange(); break;
         case C_LOGIN: prefs::setLaunchAtLogin(toggleOn(c)); setToggle(c, prefs::launchAtLogin()); break;
         case C_UPDATE: prefs::setInt(L"AutoUpdate", toggleOn(c)); break;
-        case C_FEEDBACK: ShellExecuteW(nullptr, L"open", L"https://github.com/nghoang1288/HKey/issues/new", nullptr, nullptr, SW_SHOW); break;
+        case C_FEEDBACK: ShellExecuteW(nullptr, L"open", L"https://github.com/illusion1208/HKey/issues/new", nullptr, nullptr, SW_SHOW); break;
         }
         return 0; }
     case WM_REBUILD: buildMain(); return 0;
@@ -884,11 +884,11 @@ static LRESULT CALLBACK aboutProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SelectObject(mem, fSmall); SetTextColor(mem, SECONDARY); RECT r2 = {0, 162, rc.right, 182}; DrawTextW(mem, L"Phiên bản " HKEY_VERSION_W, -1, &r2, DT_CENTER | DT_SINGLELINE);
         _aboutLinks.clear(); int y = 196;
         std::vector<std::vector<Seg>> lines = {
-            {{L"nghoang1288", L"", fSmall, SECONDARY}},
+            {{L"illusion1208", L"", fSmall, SECONDARY}},
             {{L"Phát triển từ ", L"", fSmall, SECONDARY}, {L"Vikey", L"https://github.com/tonyminibot/Vikey", fSmall, ACCENT}, {L" & ", L"", fSmall, SECONDARY}, {L"OpenKey", L"https://github.com/tuyenvm/OpenKey", fSmall, ACCENT}},
             {{L"Mã nguồn mở theo giấy phép GPL-3.0", L"", fSmall, SECONDARY}},
             {},
-            {{L"GitHub", L"https://github.com/nghoang1288/HKey", fSmall, ACCENT}, {L"  ·  ", L"", fSmall, SECONDARY}, {L"Góp ý & Báo lỗi", L"https://github.com/nghoang1288/HKey/issues/new", fSmall, ACCENT}, {L"  ·  ", L"", fSmall, SECONDARY}, {L"Ghi nhận", L"ack:", fSmall, ACCENT}}};
+            {{L"GitHub", L"https://github.com/illusion1208/HKey", fSmall, ACCENT}, {L"  ·  ", L"", fSmall, SECONDARY}, {L"Góp ý & Báo lỗi", L"https://github.com/illusion1208/HKey/issues/new", fSmall, ACCENT}, {L"  ·  ", L"", fSmall, SECONDARY}, {L"Ghi nhận", L"ack:", fSmall, ACCENT}}};
         for (auto& l : lines) { if (l.empty()) { y += 8; continue; } y += drawSegs(mem, l, 0, y, rc.right, true, _aboutLinks) + 1; }
         BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY); SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem);
         EndPaint(h, &ps); return 0; }

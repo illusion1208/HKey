@@ -76,7 +76,7 @@ Trạng thái: **Shipped**, **Agreed**, **Rejected**.
 
 ## H2. Cập nhật qua GitHub Releases, bản portable
 **Trạng thái:** Shipped 1.0.25
-**Quyết định:** bỏ appcast `vikey.app`; kiểm tra bản mới qua GitHub Releases (`nghoang1288/HKey`); phát hành song song bộ cài Inno Setup (per-user, không cần admin) và bản portable chạy trực tiếp `HKey.exe`.
+**Quyết định:** bỏ appcast `vikey.app`; kiểm tra bản mới qua GitHub Releases (`illusion1208/HKey`); phát hành song song bộ cài Inno Setup (per-user, không cần admin) và bản portable chạy trực tiếp `HKey.exe`.
 
 ## H1. Gõ tắt (macro.txt)
 **Trạng thái:** Shipped 1.0.25

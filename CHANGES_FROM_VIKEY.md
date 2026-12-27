@@ -1,11 +1,11 @@
 # Thay đổi so với Vikey
 
-HKey được sửa đổi từ Vikey commit `7ec60e6ad52815d58bd76e60f0f992612285ff01` (`7ec60e6`) bởi `nghoang1288`,
+HKey được sửa đổi từ Vikey commit `7ec60e6ad52815d58bd76e60f0f992612285ff01` (`7ec60e6`) bởi `illusion1208`,
 từ 2026-11-01 đến nay. Giấy phép: GPL-3.0 (giữ nguyên như bản gốc).
 
 ## Thêm
 - Gõ tắt (`macro.txt`), xem [DECISIONS.md](DECISIONS.md) (H1)
-- Bản portable; cập nhật qua GitHub Releases (`nghoang1288/HKey`)
+- Bản portable; cập nhật qua GitHub Releases (`illusion1208/HKey`)
 - Chế độ trễ phím cho Terminal/Electron; tự viết hoa (`AutoCap.h`)
 - Auto-correct (`TouchModel`) trên Windows, hoàn tác bằng Backspace
 - Bỏ dấu xoay vòng (`RotationalTone`) và danh sách ứng dụng loại trừ (Game Mode / Blacklist)

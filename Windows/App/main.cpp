@@ -134,7 +134,7 @@ static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         // reloadSettings() applies UseMacro on the hook thread, which owns the macro buffer (no reset from here)
         case ID_MACROTOGGLE: toggle(L"UseMacro", 1); break;
         case ID_SETTINGS: ui::showSettings(GetModuleHandleW(nullptr), false); break;
-        case ID_FEEDBACK: ShellExecuteW(nullptr, L"open", L"https://github.com/nghoang1288/HKey/issues/new", nullptr, nullptr, SW_SHOW); break;
+        case ID_FEEDBACK: ShellExecuteW(nullptr, L"open", L"https://github.com/illusion1208/HKey/issues/new", nullptr, nullptr, SW_SHOW); break;
         case ID_UPDATE: updater::checkNow(h); break;
         case ID_ABOUT: ui::showAbout(GetModuleHandleW(nullptr)); break;
         case ID_GUIDE: ui::showOnboarding(GetModuleHandleW(nullptr)); break;

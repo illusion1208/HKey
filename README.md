@@ -2,7 +2,7 @@
 
 Bộ gõ tiếng Việt thông minh cho Windows với khả năng tự chuyển đổi linh hoạt giữa tiếng Việt và tiếng Anh, hỗ trợ gõ tắt (macro), giao diện hiện đại và gọn nhẹ.
 
-Phát triển bởi [nghoang1288](https://github.com/nghoang1288). Mã nguồn mở theo giấy phép GPL-3.0; dựa trên [Vikey](https://github.com/tonyminibot/Vikey) của Tony Dinh và [OpenKey](https://github.com/tuyenvm/OpenKey) của Tuyên Mai.
+Phát triển bởi [illusion1208](https://github.com/illusion1208). Mã nguồn mở theo giấy phép GPL-3.0; dựa trên [Vikey](https://github.com/tonyminibot/Vikey) của Tony Dinh và [OpenKey](https://github.com/tuyenvm/OpenKey) của Tuyên Mai.
 
 ---
 
@@ -31,7 +31,7 @@ Phát triển bởi [nghoang1288](https://github.com/nghoang1288). Mã nguồn m
 ## Cài đặt & Sử dụng
 
 ### 1. Bản Portable
-1. Tải bản mới nhất từ [GitHub Releases](https://github.com/nghoang1288/HKey/releases).
+1. Tải bản mới nhất từ [GitHub Releases](https://github.com/illusion1208/HKey/releases).
 2. Giải nén và chạy file `HKey.exe`.
 3. Bảng gõ tắt nằm cùng thư mục trong file `macro.txt`.
 
@@ -51,7 +51,7 @@ pwsh Windows/build_portable.ps1
 Các bản phát hành từ CI được đính kèm `SHA256SUMS.txt` và build provenance attestation. Với các bản phát hành có attestation trên GitHub Releases:
 
 ```bash
-gh attestation verify HKey-1.3.0-x64.exe -R nghoang1288/HKey
+gh attestation verify HKey-1.3.0-x64.exe -R illusion1208/HKey
 ```
 
 ---
