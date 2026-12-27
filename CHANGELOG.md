@@ -4,6 +4,8 @@
 Mỗi bản phát hành **phải** có mục ở đây; CI lấy nội dung mục này làm release notes.
 
 ## [Unreleased]
+
+## [1.3.0] - 2026-12-27
 ### Thêm
 - Tự sửa lỗi gõ tự học từ bị người dùng từ chối: hoàn tác bằng Backspace hoặc xoá gõ lại từ gốc (trong 30 giây) 2 lần (vd: `agy` → `gay`) thì HKey tự ghi nhớ và không sửa từ đó nữa.
 - Gõ tắt có dấu câu và ký hiệu: `v.v`, `ko?`, `tp.hcm`, `5/5`, `a-b`, `c++`.
@@ -11,7 +13,7 @@ Mỗi bản phát hành **phải** có mục ở đây; CI lấy nội dung mụ
 - Cốc Cốc được nhớ ngôn ngữ theo trang web như Chrome.
 - Danh sách loại trừ mặc định có thêm các app điều khiển máy từ xa (Remote Desktop, TeamViewer, AnyDesk, RustDesk, Parsec, VNC Viewer, Citrix, VMware Horizon, Moonlight); danh sách đã lưu được thêm một lần.
 - Tuỳ chọn chính tả teencode (theo Vikey D53), mặc định tắt.
-- Bản cập nhật có chữ ký Ed25519 (`update.txt`, `update.txt.sig`), công cụ ký `hkey_sign`; CI tự ký khi có secret `HKEY_UPDATE_SIGNING_KEY`.
+- Bản cập nhật có chữ ký Ed25519 (`update.txt`, `update.txt.sig`) với khóa công khai nhúng sẵn (chính + dự phòng), công cụ ký `hkey_sign`; CI tự ký khi phát hành qua environment `release`.
 - `hkey_keytiming.exe` để đo khoảng cách giữa Backspace và chữ mới của chế độ trễ phím.
 ### Sửa
 - Chế độ trễ phím không còn chặn toàn bộ bàn phím và chuột 15–25 ms mỗi lần thay chữ; Backspace và chữ mới giờ thực sự cách nhau.
@@ -30,6 +32,8 @@ Mỗi bản phát hành **phải** có mục ở đây; CI lấy nội dung mụ
 - Đọc ô địa chỉ trình duyệt từ bộ nhớ đệm thay vì quét toàn bộ cây UI Automation mỗi giây; không đổi site khi đang gõ trong ô địa chỉ.
 - Updater không theo chuyển hướng từ HTTPS xuống HTTP.
 - `unit_test` chạy đủ các kiểm tra ở bản Release (trước đây `assert` bị `NDEBUG` bỏ qua).
+- Thu gọn cửa sổ Cài đặt thành 2 tab Cơ bản và Nâng cao.
+- Chuyển kho mã nguồn và địa chỉ kiểm tra cập nhật sang `illusion1208/HKey`.
 
 ## [1.2.3] - 2026-12-03
 ### Sửa

@@ -6,7 +6,7 @@ giống mã `D-xx` của Vikey ([docs/upstream/VIKEY_DECISIONS.md](docs/upstream
 Trạng thái: **Shipped**, **Agreed**, **Rejected**.
 
 ## H12. Bỏ qua ô mật khẩu; app điều khiển từ xa; Cốc Cốc; nhật ký gõ đọc nền
-**Trạng thái:** Agreed (đã có mã, chờ phát hành)
+**Trạng thái:** Shipped 1.3.0
 **Quyết định:**
 - `PasswordFieldBypass = 1` (mặc định bật, công tắc "Bỏ qua ô mật khẩu"): khi UI Automation xác nhận ô đang gõ là ô mật khẩu, phím đi thẳng tới ứng dụng (không Telex, không gõ tắt, không tự sửa); trạng thái gõ được đặt lại khi vào và khi ra. Chỉ ô đã **xác nhận** mới tính (khác AutoCap, vốn coi ô chưa rõ là ô mật khẩu), để một câu trả lời UIA chậm không tắt tiếng Việt ở chỗ khác; vài phím đầu trước khi UIA trả lời vẫn qua engine. Phím tắt đổi ngôn ngữ vẫn chạy. Nhật ký gõ không ghi phím trong ô mật khẩu.
 - Danh sách loại trừ mặc định thêm các app điều khiển máy từ xa (theo D73 của Vikey): `mstsc`, `msrdc`, `msrdcw`, TeamViewer, AnyDesk, RustDesk, Parsec (`parsecd`), VNC Viewer, Citrix (`cdviewer`, `wfica32`), VMware Horizon (`vmware-view`, `vmware-remotemks`), Moonlight. Máy ở xa đã có bộ gõ riêng; gõ Telex ở cả hai đầu sẽ thành chữ đôi. Danh sách đã lưu được thêm các app này **một lần** (`BlacklistDefaultsVersion = 2`), không bỏ gì người dùng đã sửa; nút khôi phục mặc định dùng `prefs::defaultBlacklist()`.
@@ -14,7 +14,7 @@ Trạng thái: **Shipped**, **Agreed**, **Rejected**.
 - Nhật ký gõ: đọc 512 KB cuối file (300 sự kiện) trên luồng nền rồi gửi kết quả về cửa sổ, không làm đơ Settings.
 
 ## H11. Gõ tắt khớp theo chữ trên màn hình; phím tắt có dấu câu
-**Trạng thái:** Agreed (đã có mã, chờ phát hành)
+**Trạng thái:** Shipped 1.3.0
 **Vấn đề:** (1) phím tắt chứa `. , / ' ; : ! ?` không bao giờ chạy vì các phím này kết thúc từ (`v.v`, `ko?`, `5/5`); phím tắt chứa `-`, `+` hay bắt đầu bằng số thì chỉ xoá phần sau dấu đó. (2) Ở chế độ tiếng Việt, HKey so khớp phím đã gõ và gộp phím đôi Telex: `uow` thành "uơ" chứ không phải "ươ", phím dấu bị bỏ qua, nên phím tắt viết bằng chữ có dấu (`kĩ`, `ươ`) không khớp. (3) `k: không` giữ cả dấu cách ở đầu chữ thay.
 **Quyết định:**
 - Ở chế độ tiếng Việt, so với từ engine đang hiện (`vKeyGetCurrentWordScreen`). Phím đã gõ chỉ dùng dự phòng khi engine giữ đúng số phím đã gõ (phím tắt viết bằng phím Telex như `ddc` vẫn chạy). Số ký tự xoá luôn là độ dài chữ trên màn hình. Engine không đọc được từ (quá dài) thì không thay.
@@ -26,12 +26,12 @@ Trạng thái: **Shipped**, **Agreed**, **Rejected**.
 **Test:** `Windows/Tests/macro_test.cpp` mục 16–18 (gõ qua engine thật theo đúng thứ tự gọi của hook).
 
 ## H10. Teencode (D53 của Vikey), mặc định tắt
-**Trạng thái:** Agreed (đã có mã, chờ phát hành)
+**Trạng thái:** Shipped 1.3.0
 **Quyết định:** chép `Engine/TeencodeData.h` và luật chính tả teencode của Vikey D53 (`z`/`dz`, `ie`/`oy` mở, `k` sau `i`/`ư`, từ điển cuối từ). HKey để mặc định **tắt** (`Teencode = 0`, công tắc "Chính tả teencode") vì luật này nới kiểm tra chính tả: khi bật, `bies` thành "bíe" thay vì trả về phím gốc. Khác Vikey: HKey đã sửa cách đặt dấu cho "iê", nên với "ie" mở (không mũ, không phụ âm cuối) phải đặt dấu lên `i` khi bật teencode (`miej` thành "mịe", giống golden của Vikey).
 **Test:** `rules.tsv` thêm 12 dòng D53 (cột đầu `1t` bật teencode cho dòng đó; 2 dòng kiểm tra lúc tắt); golden không đổi khi tắt.
 
 ## H9. Chế độ trễ phím không dùng Sleep trong hook
-**Trạng thái:** Agreed (đã có mã, chờ phát hành); thay cách làm của H5
+**Trạng thái:** Shipped 1.3.0; thay cách làm của H5
 **Vấn đề:** H5 gọi `Sleep` giữa Backspace và chữ mới bên trong hook bàn phím. Phím `SendInput` gửi ra từ trong hook xếp hàng sau phím đang được hook, nên chúng chỉ đến ứng dụng sau khi hook trả về: Backspace và chữ vẫn đến sát nhau, còn toàn bộ bàn phím và chuột của hệ thống bị chặn 15–25 ms mỗi lần thay chữ.
 **Quyết định:** hook gửi Backspace rồi trả về ngay; phần chữ còn lại do luồng hook gửi từ `SetTimer` (tối đa 25 ms, `timeBeginPeriod(1)` chỉ trong lúc chờ). Phím đến trước khi chữ được gửi: gửi chữ trước, phím đó bị nuốt và gửi lại ngay sau (giữ thứ tự). Nhấp chuột lúc đang giữ chữ: gửi chữ, rồi nhấp lại tại chỗ con trỏ. Lần thay chữ tiếp theo luôn gửi phần còn treo trước.
 **Đo:** `hkey_keytiming.exe` (`Windows/Tests/keytiming.cpp`) in khoảng cách từ Backspace cuối đến chữ đầu tiên mà cửa sổ nhận được. **Chưa đo trên Windows thật**; cần đo trước khi phát hành.
@@ -45,7 +45,7 @@ Trạng thái: **Shipped**, **Agreed**, **Rejected**.
 **Test:** `Tools/autoswitch/rules/rules.tsv` (mã `H8`) và `Windows/Tests/unit_test.cpp` (Test 10).
 
 ## H7. Updater kiểm chữ ký Ed25519
-**Trạng thái:** Agreed (đã có mã, dự kiến 1.3.0)
+**Trạng thái:** Shipped 1.3.0
 **Vấn đề:** updater 1.0.26–1.2.x chỉ so SHA-256 với `SHA256SUMS.txt` nằm cùng release, nên không chống được trường hợp release bị thay.
 **Quyết định:** manifest `update.txt` ký Ed25519, khóa giữ ngoài repo; updater nhúng public key, từ chối mọi bản không có chữ ký hợp lệ hoặc có version ≤ version hiện tại. Phiên bản 1.3.0 vẫn kèm asset cũ để máy đang chạy 1.2.x cập nhật được.
 **Cách làm:**
