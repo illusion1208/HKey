@@ -1,0 +1,5 @@
+# HKey Ed25519 update signing public keys (H7).
+# Primary key (used by CI release environment)
+8a4ed8594a7f40d5b5e480cde9e786f3df81e6f636181278ecffe86a6deb0c1c
+# Offline backup key (for future key rotation)
+f0e6b201aa96f16eb7a75d3e697a53a5602d678006fb3f5ed16517a2003b4bdc

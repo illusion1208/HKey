@@ -45,9 +45,9 @@ set_target_properties(hkey PROPERTIES OUTPUT_NAME HKey)
 target_include_directories(hkey PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(hkey PRIVATE UNICODE _UNICODE)
 # H7: Ed25519 public key(s) the updater requires on update.txt. Commit them in update_pubkey.txt (one 64-hex key
-# per line, '#' comments allowed) or pass -DHKEY_UPDATE_PUBKEY="<hex>[;<backup_hex>]".
+# per line, '#' comments allowed) or pass -DHKEY_UPDATE_PUBKEY="<hex>[,<backup_hex>]".
 # With no key, updates are checked by SHA-256 only.
-set(HKEY_UPDATE_PUBKEY "" CACHE STRING "Ed25519 public key(s) (64 hex, ';'-separated) for signed updates; empty = Windows/App/update_pubkey.txt")
+set(HKEY_UPDATE_PUBKEY "" CACHE STRING "Ed25519 public key(s) (64 hex, ',' or ';'-separated) for signed updates; empty = Windows/App/update_pubkey.txt")
 set(_hkey_pubkey_raw "${HKEY_UPDATE_PUBKEY}")
 if(_hkey_pubkey_raw STREQUAL "" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/update_pubkey.txt")
   file(READ "${CMAKE_CURRENT_SOURCE_DIR}/update_pubkey.txt" _hkey_pubkey_raw)
@@ -55,6 +55,7 @@ if(_hkey_pubkey_raw STREQUAL "" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/update_p
 endif()
 string(REPLACE "\r\n" "\n" _hkey_pubkey_raw "${_hkey_pubkey_raw}")
 string(REPLACE "\r" "\n" _hkey_pubkey_raw "${_hkey_pubkey_raw}")
+string(REPLACE "," "\n" _hkey_pubkey_raw "${_hkey_pubkey_raw}")
 string(REPLACE ";" "\n" _hkey_pubkey_raw "${_hkey_pubkey_raw}")
 string(REPLACE "\n" ";" _hkey_pubkey_lines "${_hkey_pubkey_raw}")
 set(_hkey_pubkeys "")
@@ -74,7 +75,7 @@ foreach(_line IN LISTS _hkey_pubkey_lines)
 endforeach()
 list(LENGTH _hkey_pubkeys _hkey_pubkey_count)
 if(_hkey_pubkey_count GREATER 0)
-  string(JOIN ";" _hkey_pubkeys_joined ${_hkey_pubkeys})
+  string(JOIN "," _hkey_pubkeys_joined ${_hkey_pubkeys})
   target_compile_definitions(hkey PRIVATE HKEY_UPDATE_PUBKEY="${_hkey_pubkeys_joined}")
   message(STATUS "HKey updater: signed updates required (Ed25519, ${_hkey_pubkey_count} key(s))")
 else()
